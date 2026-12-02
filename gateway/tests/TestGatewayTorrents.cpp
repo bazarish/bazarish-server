@@ -35,6 +35,8 @@ constexpr std::chrono::milliseconds kReadyLimit{300000};
 constexpr std::chrono::milliseconds kTransferLimit{300000};
 constexpr unsigned kSeed = 20261202;
 constexpr std::chrono::seconds kRedial{15};
+// Pieces a fetch already holds in its part before it is added.
+constexpr std::size_t kHeldPieces = 3;
 
 i2p::RouterConfig borrowedFrom(const int port, const std::string& fingerprint)
 {
@@ -194,12 +196,23 @@ try {
         share.dataPath = seeded;
         his->add(share);
         const std::filesystem::path fetched = root / "alice-got" / "notes.bin";
+        Bytes part(kFileBytes, 0);
+        std::copy(plain.begin(), plain.begin() + kHeldPieces * kPieceBytes, part.begin());
+        write(std::filesystem::path(fetched).concat(".part"), part);
         i2p::TorrentAdd fetch;
         fetch.torrentFile = torrent;
         fetch.infoHash = hash;
         fetch.dataPath = fetched;
-        fetch.peers = {his->host()};
         hers->add(fetch);
+        CHECK(testutil::waitFor([&]() {
+            for (const i2p::TorrentState& state : hers->states()) {
+                if (state.infoHash == hash) {
+                    return state.left == kFileBytes - kHeldPieces * kPieceBytes;
+                }
+            }
+            return false;
+        }));
+        std::printf("TestGatewayTorrents: the gateway starts a fetch with the pieces the client's part holds\n");
         CHECK(fetchedFrom(*hers, hash, his->host()));
         CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }));
         CHECK(!std::filesystem::exists(std::filesystem::path(fetched).concat(".part")));

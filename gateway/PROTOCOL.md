@@ -549,7 +549,7 @@ endpoint's identifier is the `ref` of its `endpoint-create`.
 | 0x31 | `raw-recv` | gateway | endpoint | payload |
 | 0x40 | `torrents-open` | client | host | `{"keys": "<i2p base64>", "dht": false, "trackers": ["<url>"]}`, answered `ok` with `{"host": "<b32>.b32.i2p", "dhtPort": n}`, `dhtPort` only with a DHT |
 | 0x41 | `torrents-stop` | client | request | `{"host": n}` |
-| 0x42 | `torrent-add` | client | request | `{"host": n, "infohash": "<hex>", "torrent": "<base64>", "name": "...", "peers": ["<b32>"], "sequential": false, "whole": true}`, `torrent` absent for a torrent named by its hash |
+| 0x42 | `torrent-add` | client | request | `{"host": n, "infohash": "<hex>", "torrent": "<base64>", "name": "...", "peers": ["<b32>"], "sequential": false, "whole": true, "have": "<base64>"}`, `torrent` absent for a torrent named by its hash, `have` optional |
 | 0x43 | `torrent-connect` | client | request | `{"host": n, "infohash": "<hex>", "peers": ["<b32>"]}` |
 | 0x44 | `torrent-find-peers` | client | request | `{"host": n, "infohash": "<hex>", "node": {"host": "<b32>", "port": n}}` |
 | 0x45 | `torrent-dht-peer` | client | request | `{"host": n, "infohash": "<hex>", "peer": "<b32>"}` |
@@ -941,8 +941,10 @@ file it asks the client for instead, at the torrent offset.
   rejoined session still runs in `"torrentHosts"`; a client opens the others
   again with the same keys and adds their torrents again.
 - `torrent-add` carries `whole: true` when every file of the torrent is already
-  with the client. The gateway then seeds it without reading it first. A torrent
-  added with `whole: false` starts with no pieces.
+  with the client. The gateway then seeds it without reading it first. With
+  `whole: false` it starts with the pieces its `have` names, a BitTorrent
+  bitfield in base64: the client checks the hashes of the pieces in its parts
+  before adding a torrent it was fetching.
 - `torrent-states` comes every `kTorrentStatesPeriod` for each host: whether its
   destination is ready, and for each torrent its hash, name, length, bytes left,
   the complete prefix, bytes and rates up and down, connections, phase and

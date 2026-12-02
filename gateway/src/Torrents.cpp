@@ -228,6 +228,9 @@ void SessionTorrents::add(Host& host, const std::uint32_t hostId, const nlohmann
     add.peers = body.value("peers", std::vector<std::string>());
     add.sequential = body.value("sequential", false);
     add.whole = body.value("whole", false);
+    if (body.contains("have")) {
+        add.have = fromBase64(body.at("have").get<std::string>());
+    }
     const std::weak_ptr<StorageExchange> exchange = exchange_;
     add.store = std::make_shared<const i2p::TorrentStore>(i2p::TorrentStore{
         [exchange, hostId, hash = add.infoHash](const std::uint64_t offset, std::uint8_t* const data,

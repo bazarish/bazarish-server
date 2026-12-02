@@ -162,6 +162,7 @@ Gateway::Gateway(Settings settings, i2p::Router& router, OpsControl control)
         return options;
     }())
     , sessions_(settings_.sessionTtlSeconds)
+    , torrents_(router, settings_.stateDir / "torrents")
     , direct_(settings_.direct)
     , serverLink_(settings_.server)
     , startedAt_(nowSeconds())
@@ -466,6 +467,7 @@ void Gateway::stop()
     for (const std::shared_ptr<Session>& session : held) {
         retire(session);
     }
+    torrents_.stop();
     reapStreams(true);
     reapDials(true);
     if (streamPool_) {
@@ -732,6 +734,7 @@ void Gateway::retire(const std::shared_ptr<Session>& session)
         session->streams.clear();
         session->retired = true;
     }
+    torrents_.drop(*session);
     for (const std::shared_ptr<StreamEntry>& stream : streams) {
         orphan(stream);
         stream->running.store(false);
@@ -825,6 +828,24 @@ http::SocketPtr Gateway::outletFor(const Session& session, const StreamEntry& st
     return lane;
 }
 
+SendFn Gateway::sendTo(const std::shared_ptr<Session>& session)
+{
+    return [this, held = std::weak_ptr<Session>(session)](const Bytes& frame) {
+        http::SocketPtr socket;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (const std::shared_ptr<Session> session = held.lock()) {
+                socket = session->control;
+            }
+        }
+        if (socket == nullptr || !socket->open()) {
+            return false;
+        }
+        socket->send(frame);
+        return true;
+    };
+}
+
 http::SocketPtr Gateway::answerOn(const Session& session, const http::SocketPtr& asked)
 {
     if (asked != nullptr && asked->open()) {
@@ -895,6 +916,10 @@ void Gateway::onFrame(const http::SocketPtr& socket, const Frame& frame)
     }
     if (frame.type != FrameType::eResume) {
         replayDone(session);
+    }
+    if (Torrents::handles(frame.type)) {
+        torrents_.onFrame(session, frame, sendTo(session));
+        return;
     }
     switch (frame.type) {
         case FrameType::eAttach: onAttach(socket, frame); return;
@@ -977,10 +1002,11 @@ void Gateway::onHello(const http::SocketPtr& socket, const Frame& frame)
         {"i2pd", i2p::routerVersion()},
         {"capabilities",
             {{"routerCounters", false}, {"destinationCounters", true}, {"netDbSample", false},
-                {"proxy", false}, {"offlineKeys", false}, {"warmPool", true}}},
+                {"proxy", false}, {"offlineKeys", false}, {"warmPool", true}, {"torrents", true}}},
         {"resumed", connection.resumed},
         {"endpoints", endpoints},
         {"streams", streams},
+        {"torrentHosts", torrents_.hostIds(*connection.session)},
     };
     topUpTickets(connection.session, socket);
     socket->send(encodeJson(FrameType::eReady, frame.ref, ready));

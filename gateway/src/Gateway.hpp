@@ -6,6 +6,7 @@
 #include "DestinationPool.hpp"
 #include "Sessions.hpp"
 #include "Settings.hpp"
+#include "Torrents.hpp"
 
 #include <bazarish/Auth.hpp>
 #include <bazarish/Crypto.hpp>
@@ -111,6 +112,7 @@ private:
         const Frame& frame);
     void fail(const http::SocketPtr& socket, std::uint32_t ref, Fault fault,
         const std::string& why);
+    SendFn sendTo(const std::shared_ptr<Session>& session);
 
     struct Connection {
         std::shared_ptr<Session> session;
@@ -190,6 +192,7 @@ private:
     std::unique_ptr<DestinationPool> callPool_;
     std::unique_ptr<DestinationPool> watchPool_;
     SessionStore sessions_;
+    Torrents torrents_;
     mutable std::mutex mutex_;
     // A window, a control socket or a stop that a reader or an acceptor waits for, under mutex_.
     std::condition_variable flowChanged_;

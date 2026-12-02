@@ -37,7 +37,12 @@ The operator of a gateway sees:
   presence address as a delegation, the account's reader secret for the day and
   the day's reader keys of up to 100 contacts (Presence, below),
 - the timing and the volume of all of the client's I2P traffic,
-- the client's IP address.
+- the client's IP address,
+- the torrents the client shares and fetches through it, the bytes of a plain
+  torrent, and the ciphertext of an encrypted one (Torrents, below).
+
+The key of an encrypted torrent never leaves the client, so the operator does not
+see what an encrypted torrent holds.
 
 An operator who runs a Bazarish server as well links the gateway to it, and
 then nothing between the two enters I2P: a dial to the server's facade or to
@@ -56,7 +61,8 @@ Turning the gateway on is therefore an explicit, informed choice, and the one
 invariant the protocol keeps is narrow and exact:
 
 > **No key the client owns is ever sent to the gateway, except the presence keys
-> of one day, and every destination the gateway mints is one-time.**
+> of one day and the keys of a torrent's own destination, and every destination
+> the gateway mints is one-time.**
 
 The client's durable key material is the account identity and the master of its
 serving destination. Neither is ever operated locally, so neither has any reason
@@ -64,7 +70,13 @@ to travel. Everything the client does operate is minted for a single use and
 discarded with it: the facade link, a lookup, an outbound lease, a file
 transfer and the media destination of a call.
 
-Presence is the exception, and it travels because presence cannot work without
+A torrent's destination is made by the client for that torrent alone. Its keys
+travel because the message that offers the file names that destination for as
+long as the file is seeded, which outlives a session; a destination the gateway
+minted would end with it. With them the operator can run that destination and
+serve what the torrent serves, which is the ciphertext the client gave it.
+
+Presence is the other exception, and it travels because presence cannot work without
 it: a lease set readable only by named contacts is read by the router that looks
 it up, which here is the gateway's. Every presence key is derived on the device
 from the account's presence seed for one UTC day (`docs-main/Presence.md`), and
@@ -535,6 +547,18 @@ endpoint's identifier is the `ref` of its `endpoint-create`.
 | 0x26 | `stream-reset` | both | stream | `{"code": "..."}`, and from the gateway `"message"` with the cause |
 | 0x30 | `raw-send` | client | endpoint | u16 BE host length, host, payload |
 | 0x31 | `raw-recv` | gateway | endpoint | payload |
+| 0x40 | `torrents-open` | client | host | `{"keys": "<i2p base64>", "dht": false, "trackers": ["<url>"]}`, answered `ok` with `{"host": "<b32>.b32.i2p", "dhtPort": n}`, `dhtPort` only with a DHT |
+| 0x41 | `torrents-stop` | client | request | `{"host": n}` |
+| 0x42 | `torrent-add` | client | request | `{"host": n, "infohash": "<hex>", "torrent": "<base64>", "name": "...", "peers": ["<b32>"], "sequential": false, "whole": true}`, `torrent` absent for a torrent named by its hash |
+| 0x43 | `torrent-connect` | client | request | `{"host": n, "infohash": "<hex>", "peers": ["<b32>"]}` |
+| 0x44 | `torrent-find-peers` | client | request | `{"host": n, "infohash": "<hex>", "node": {"host": "<b32>", "port": n}}` |
+| 0x45 | `torrent-dht-peer` | client | request | `{"host": n, "infohash": "<hex>", "peer": "<b32>"}` |
+| 0x46 | `torrent-remove` | client | request | `{"host": n, "infohash": "<hex>"}` |
+| 0x47 | `torrent-states` | gateway | host | `{"ready": true, "torrents": [...]}`, below |
+| 0x48 | `storage-read` | gateway | request | `{"host": n, "infohash": "<hex>", "offset": n, "length": n}` |
+| 0x49 | `storage-data` | client | echo | the bytes |
+| 0x4A | `storage-write` | gateway | request | u32 BE host, 20 bytes info hash, u64 BE offset, the bytes |
+| 0x4B | `storage-done` | client | echo | `{}`, or `{"fault": "missing\|unwritable"}` |
 
 An unknown type closes the socket: a gateway that ignores what it does not
 understand is a gateway that silently does half of what was asked.
@@ -549,16 +573,17 @@ The client sends `hello` as its first frame. The gateway answers `ready`:
   "i2pd": "3.0.0",
   "capabilities": { "routerCounters": false, "destinationCounters": true,
                     "netDbSample": false, "proxy": false, "offlineKeys": false,
-                    "warmPool": true },
+                    "warmPool": true, "torrents": true },
   "resumed": true,
   "endpoints": [ { "id": 2, "kind": "stream", "ready": true,
                    "host": "<b33>.b32.i2p", "tunnelsIn": 3, "tunnelsOut": 3,
                    "leaseSets": 2, "localRoute": false } ],
-  "streams":   [ { "id": 4, "endpoint": 2, "received": 81920, "finished": false } ]
+  "streams":   [ { "id": 4, "endpoint": 2, "received": 81920, "finished": false } ],
+  "torrentHosts": [ 6 ]
 }
 ```
 
-On a fresh session `resumed` is false and both lists are empty. A version the
+On a fresh session `resumed` is false and the lists are empty. A version the
 gateway does not speak gets `error` with code `version` and a close; there is no
 negotiation, because there is one version. A socket that closes before `ready`
 ends the client's hello at that moment, and the client opens another.
@@ -904,6 +929,34 @@ discarded, and holds up the packets behind it while it is being fetched. The
 lane keeps somebody else's file out of that queue; it does not make the queue
 unnecessary.
 
+## Torrents
+
+A client that runs its torrents through a gateway keeps their files and runs no
+torrent engine. The gateway runs the engine on its router: the peers, the DHT,
+the pieces and their hashes. Whatever the engine would read from or write to a
+file it asks the client for instead, at the torrent offset.
+
+- `torrents-open` starts a torrent host on the destination of the keys it
+  carries, and its `ref` is the host's identifier. `ready` lists the hosts a
+  rejoined session still runs in `"torrentHosts"`; a client opens the others
+  again with the same keys and adds their torrents again.
+- `torrent-add` carries `whole: true` when every file of the torrent is already
+  with the client. The gateway then seeds it without reading it first. A torrent
+  added with `whole: false` starts with no pieces.
+- `torrent-states` comes every `kTorrentStatesPeriod` for each host: whether its
+  destination is ready, and for each torrent its hash, name, length, bytes left,
+  the complete prefix, bytes and rates up and down, connections, phase and
+  error. A torrent's `torrent` comes with it once, when its info is known.
+- `storage-read` asks for at most `kStorageChunkBytes`; the client answers
+  `storage-data` with exactly that many bytes, or `storage-done` with a fault. A
+  piece is read as several requests at once. `storage-write` carries at most
+  `kStorageChunkBytes`, answered by `storage-done`. A request not answered within
+  `kStorageDeadline` fails the piece it was for, and an answer that comes later is
+  dropped.
+- The client keeps a file being fetched as `<name>.part` and renames it once the
+  gateway says the torrent is whole. An encrypted torrent is ciphered and
+  deciphered by the client, at the same offsets, on every read and write.
+
 ## Meeting on the gateway
 
 A gateway is a server service its users chose to trust with everything, and it sees both
@@ -1006,6 +1059,7 @@ operator of both already had.
 | `proxy` | false | The gateway's clearnet side is its operator's configuration, not a client's |
 | `offlineKeys` | false | `refreshOfflineSignature` throws. No client destination is offline-keyed: the one that is belongs to the server and is never operated here |
 | `leaseSetRefresh` | true | `lease-set-refresh`, above: the lookup runs on the gateway's router, from the client's own destination |
+| `torrents` | true | Torrents, above: the engine runs on the gateway, the files stay with the client |
 
 ## The status panel
 

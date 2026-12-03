@@ -885,19 +885,24 @@ void Gateway::afterReplay(const std::shared_ptr<Session>& session)
     }
 }
 
-void Gateway::onFrame(const http::SocketPtr& socket, const Frame& frame)
+void Gateway::onFrame(const http::SocketPtr& socket, Frame arrived)
 {
-    if (frame.type == FrameType::eHello) {
-        onHello(socket, frame);
+    if (arrived.type == FrameType::eHello) {
+        onHello(socket, arrived);
         return;
     }
     const std::shared_ptr<Session> session = sessionFor(socket);
     if (session == nullptr) {
         const std::string why = "this socket belongs to no session";
-        fail(socket, frame.ref, Fault::eUnknownId, why);
+        fail(socket, arrived.ref, Fault::eUnknownId, why);
         refuse(socket, why);
         return;
     }
+    const std::optional<Frame> joined = session->joined.take(std::move(arrived));
+    if (!joined.has_value()) {
+        return;
+    }
+    const Frame& frame = *joined;
     if (frame.type == FrameType::eEndpointCreate || frame.type == FrameType::eStreamOpen) {
         std::optional<Bytes> already;
         {

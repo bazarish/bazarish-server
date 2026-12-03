@@ -506,6 +506,11 @@ socket. The cap is not only a memory bound: one connection carries a bulk
 transfer and a call's media at the same time, and the cap is how long a media
 datagram can be made to wait behind somebody else's file.
 
+A JSON body longer than the cap goes as `part` frames under its `ref`, each
+carrying the next bytes of the body, and then its own frame with the rest. The
+receiving side joins them by `ref`. Parts held at once are capped at
+`kMaxJoinedBytes`; more is a protocol violation.
+
 ### Identifiers
 
 There is **one identifier space** for the whole session, shared by requests,
@@ -531,6 +536,7 @@ endpoint's identifier is the `ref` of its `endpoint-create`.
 | 0x05 | `resume` | client | echo | `{"streams": [{"id": n, "received": n}]}` |
 | 0x06 | `attach` | client | flow | `{}`, on a flow socket's first frame |
 | 0x07 | `tickets` | gateway | 0 | `{"tickets": ["<base64>", ...]}`, the session's tickets topped up |
+| 0x08 | `part` | both | of its document | the next bytes of a JSON body over the cap |
 | 0x10 | `endpoint-create` | client | endpoint | `{"kind": "stream\|raw", "published": true, "realtime": false, "target": "<host>", "keys": "<i2p base64>", "readers": ["<i2p base64>"], "readerKey": "<i2p base64>"}`, `target`, `keys` with `readers`, and `readerKey` optional |
 | 0x11 | `endpoint-stop` | client | endpoint | `{}` |
 | 0x12 | `endpoint-status` | gateway | endpoint | `{"ready": true, "host": "<b33>.b32.i2p", "tunnelsIn": 3, "tunnelsOut": 3, "leaseSets": 2, "localRoute": false}` |
@@ -947,8 +953,9 @@ file it asks the client for instead, at the torrent offset.
   before adding a torrent it was fetching.
 - `torrent-states` comes every `kTorrentStatesPeriod` for each host: whether its
   destination is ready, and for each torrent its hash, name, length, bytes left,
-  the complete prefix, bytes and rates up and down, connections, phase and
-  error. A torrent's `torrent` comes with it once, when its info is known.
+  the complete prefix, bytes and rates up and down, connections, the b32 of
+  each connected peer that holds every piece (`seeds`), phase and error. A
+  torrent's `torrent` comes with it once, when its info is known.
 - `storage-read` asks for at most `kStorageChunkBytes`; the client answers
   `storage-data` with exactly that many bytes, or `storage-done` with a fault. A
   piece is read as several requests at once. `storage-write` carries at most
@@ -1158,6 +1165,7 @@ Both sides agree, so there is nothing to refuse.
 | `kTicketsHeld` | 8 | Tickets a client holds; the gateway tops them up after `ready` and after `attach` |
 | `kHandshakePadMin`, `kHandshakePadMax` | 64, 4096 | The random padding each message of the handshake carries, so the three have no fixed lengths |
 | `kMaxFrameBytes` | 16384 | A WebSocket message cannot be interleaved with another, so this is the longest anything can be held by one already going out. It matters most on the main socket, where a stream with no socket of its own shares with control |
+| `kMaxJoinedBytes` | 4194304 | The parts one side holds before their document's last frame: a torrent's info with tens of thousands of pieces or files |
 | `kMaxSocketsPerSession` | 16 | The main one, a call, and enough transfers that the link is the limit rather than the protocol |
 | `kStreamWindowBytes` | 262144 | The in-flight allowance per stream per direction. It is also the retained buffer a reconnect replays from, and the most an unaccepted inbound stream can cost the gateway |
 | `kDialRetryDelay` | 2 s | How long the gateway waits before it watches the server link again after the watch dropped |

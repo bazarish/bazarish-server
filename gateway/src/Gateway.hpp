@@ -86,7 +86,7 @@ private:
     void socketMessage(const http::SocketPtr& socket, const std::vector<unsigned char>& message);
     void socketClosed(const http::SocketPtr& socket);
 
-    void onFrame(const http::SocketPtr& socket, const Frame& frame);
+    void onFrame(const http::SocketPtr& socket, Frame arrived);
     void onHello(const http::SocketPtr& socket, const Frame& frame);
     void onAttach(const http::SocketPtr& socket, const Frame& frame);
     void onResume(const std::shared_ptr<Session>& session, const http::SocketPtr& socket,

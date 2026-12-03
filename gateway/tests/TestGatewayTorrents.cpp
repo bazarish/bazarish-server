@@ -16,7 +16,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -35,8 +37,14 @@ constexpr std::chrono::milliseconds kReadyLimit{300000};
 constexpr std::chrono::milliseconds kTransferLimit{300000};
 constexpr unsigned kSeed = 20261202;
 constexpr std::chrono::seconds kRedial{15};
+constexpr std::chrono::seconds kPoll{1};
 // Pieces a fetch already holds in its part before it is added.
 constexpr std::size_t kHeldPieces = 3;
+// One request block a piece, so few bytes make many pieces.
+constexpr std::size_t kSmallPieceBytes = 16 * 1024;
+// Enough piece hashes for a torrent over a frame's cap.
+constexpr std::size_t kLongFilePieces = 650;
+constexpr std::size_t kLongFileBytes = kLongFilePieces * kSmallPieceBytes - 99;
 
 i2p::RouterConfig borrowedFrom(const int port, const std::string& fingerprint)
 {
@@ -76,14 +84,14 @@ std::string sha1(const unsigned char* data, const std::size_t size)
 }
 
 // BEP 3: a single-file torrent of these bytes.
-Bytes torrentOf(const std::string& name, const Bytes& content)
+Bytes torrentOf(const std::string& name, const Bytes& content, const std::size_t pieceBytes = kPieceBytes)
 {
     std::string pieces;
-    for (std::size_t at = 0; at < content.size(); at += kPieceBytes) {
-        pieces += sha1(content.data() + at, std::min(kPieceBytes, content.size() - at));
+    for (std::size_t at = 0; at < content.size(); at += pieceBytes) {
+        pieces += sha1(content.data() + at, std::min(pieceBytes, content.size() - at));
     }
     const std::string info = "d6:lengthi" + std::to_string(content.size()) + "e4:name" + std::to_string(name.size())
-        + ":" + name + "12:piece lengthi" + std::to_string(kPieceBytes) + "e6:pieces"
+        + ":" + name + "12:piece lengthi" + std::to_string(pieceBytes) + "e6:pieces"
         + std::to_string(pieces.size()) + ":" + pieces + "e";
     const std::string torrent = "d4:info" + info + "e";
     return Bytes(torrent.begin(), torrent.end());
@@ -103,19 +111,31 @@ Bytes read(const std::filesystem::path& path)
 }
 
 // Asks the peer again while waiting, as a shelf does: its lease set may come after the first ask.
-bool fetchedFrom(i2p::TorrentHost& host, const i2p::TorrentHash& hash, const std::string& peer)
+// Gives the seeds the fetch saw on the way.
+std::optional<std::set<std::string>> fetchedFrom(
+    i2p::TorrentHost& host, const i2p::TorrentHash& hash, const std::string& peer)
 {
+    std::set<std::string> seeds;
     const auto until = std::chrono::steady_clock::now() + kTransferLimit;
+    auto dialed = std::chrono::steady_clock::now() - kRedial;
     while (std::chrono::steady_clock::now() < until) {
         for (const i2p::TorrentState& state : host.states()) {
-            if (state.infoHash == hash && state.length > 0 && state.left == 0) {
-                return true;
+            if (state.infoHash != hash) {
+                continue;
+            }
+            seeds.insert(state.seeds.begin(), state.seeds.end());
+            // As a shelf does: a torrent whose check failed after its last piece goes on fetching.
+            if (state.length > 0 && state.left == 0 && state.phase == i2p::TorrentPhase::eSeeding) {
+                return seeds;
             }
         }
-        host.connect(hash, {peer});
-        std::this_thread::sleep_for(kRedial);
+        if (std::chrono::steady_clock::now() - dialed >= kRedial) {
+            host.connect(hash, {peer});
+            dialed = std::chrono::steady_clock::now();
+        }
+        std::this_thread::sleep_for(kPoll);
     }
-    return false;
+    return std::nullopt;
 }
 
 std::shared_ptr<i2p::TorrentHost> hostOn(i2p::Router& router, const std::filesystem::path& stateDir)
@@ -179,7 +199,7 @@ try {
         fetch.dataPath = fetched;
         fetch.peers = {hers->host()};
         his->add(fetch);
-        CHECK(fetchedFrom(*his, hash, hers->host()));
+        CHECK(fetchedFrom(*his, hash, hers->host()).has_value());
         CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }));
         std::printf("TestGatewayTorrents: a file kept by a gateway's client is fetched from the gateway\n");
     }
@@ -213,7 +233,7 @@ try {
             return false;
         }));
         std::printf("TestGatewayTorrents: the gateway starts a fetch with the pieces the client's part holds\n");
-        CHECK(fetchedFrom(*hers, hash, his->host()));
+        CHECK(fetchedFrom(*hers, hash, his->host()).has_value());
         CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }));
         CHECK(!std::filesystem::exists(std::filesystem::path(fetched).concat(".part")));
         std::printf("TestGatewayTorrents: a file fetched through a gateway lands in the client's file\n");
@@ -240,9 +260,56 @@ try {
         fetch.dataPath = fetched;
         fetch.peers = {hers->host()};
         his->add(fetch);
-        CHECK(fetchedFrom(*his, hash, hers->host()));
+        CHECK(fetchedFrom(*his, hash, hers->host()).has_value());
         CHECK(testutil::waitFor([&]() { return read(fetched) == sealed; }));
         std::printf("TestGatewayTorrents: the gateway sees only what the client's cipher made\n");
+    }
+
+    {
+        const Bytes plain = randomBytes(kLongFileBytes, random);
+        const std::filesystem::path seeded = root / "alice-seeds" / "long.bin";
+        write(seeded, plain);
+        const Bytes torrent = torrentOf("long.bin", plain, kSmallPieceBytes);
+        CHECK(toBase64(torrent).size() > kMaxBodyBytes);
+        const i2p::TorrentHash hash = i2p::readTorrentFile(torrent).infoHash;
+        i2p::TorrentAdd share;
+        share.torrentFile = torrent;
+        share.infoHash = hash;
+        share.dataPath = seeded;
+        hers->add(share);
+        const std::filesystem::path fetched = root / "bob-got" / "long.bin";
+        i2p::TorrentAdd fetch;
+        fetch.torrentFile = torrent;
+        fetch.infoHash = hash;
+        fetch.dataPath = fetched;
+        fetch.peers = {hers->host()};
+        his->add(fetch);
+        CHECK(fetchedFrom(*his, hash, hers->host()).has_value());
+        CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }));
+        std::printf("TestGatewayTorrents: a torrent over the frame cap is shared through a gateway\n");
+    }
+
+    {
+        const Bytes plain = randomBytes(kLongFileBytes, random);
+        const std::filesystem::path seeded = root / "bob-seeds" / "wide.bin";
+        write(seeded, plain);
+        const Bytes torrent = torrentOf("wide.bin", plain, kSmallPieceBytes);
+        const i2p::TorrentHash hash = i2p::readTorrentFile(torrent).infoHash;
+        i2p::TorrentAdd share;
+        share.torrentFile = torrent;
+        share.infoHash = hash;
+        share.dataPath = seeded;
+        his->add(share);
+        const std::filesystem::path fetched = root / "alice-got" / "wide.bin";
+        i2p::TorrentAdd fetch;
+        fetch.infoHash = hash;
+        fetch.name = "wide.bin";
+        fetch.dataPath = fetched;
+        fetch.peers = {his->host()};
+        hers->add(fetch);
+        CHECK(fetchedFrom(*hers, hash, his->host()) == std::set<std::string>{his->host()});
+        CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }));
+        std::printf("TestGatewayTorrents: a gateway fetches a torrent by its hash alone, from the seed it names\n");
     }
 
     hers->stop();

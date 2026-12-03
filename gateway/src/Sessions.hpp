@@ -50,6 +50,7 @@ public:
     bool clientActive = false;
     SecretBytes key;
     std::set<std::string> tickets;
+    FrameJoin joined;
 
     std::vector<Bytes> issueTickets(std::size_t count);
 

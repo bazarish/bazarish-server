@@ -318,6 +318,7 @@ void SessionTorrents::pushStates()
     for (const auto& [id, host] : hosts) {
         nlohmann::json torrents = nlohmann::json::array();
         std::vector<i2p::TorrentHash> told;
+        bool sent = false;
         try {
             for (const i2p::TorrentState& state : host->states()) {
                 nlohmann::json one = torrentStateJson(state);
@@ -336,11 +337,14 @@ void SessionTorrents::pushStates()
                 }
                 torrents.push_back(std::move(one));
             }
+            const std::vector<Bytes> frames
+                = encodeJsonParts(FrameType::eTorrentStates, id, {{"ready", host->ready()}, {"torrents", torrents}});
+            sent = std::all_of(frames.begin(), frames.end(), send_);
         } catch (const std::exception& error) {
             bazarish::log::debug("torrents: no states from a host: {}", error.what());
             continue;
         }
-        if (send_(encodeJson(FrameType::eTorrentStates, id, {{"ready", host->ready()}, {"torrents", torrents}}))) {
+        if (sent) {
             const std::lock_guard<std::mutex> lock(mutex_);
             const auto found = hosts_.find(id);
             if (found != hosts_.end()) {

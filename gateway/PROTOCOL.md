@@ -953,8 +953,9 @@ file it asks the client for instead, at the torrent offset.
   before adding a torrent it was fetching.
 - `torrent-states` comes every `kTorrentStatesPeriod` for each host: whether its
   destination is ready, and for each torrent its hash, name, length, bytes left,
-  the complete prefix, bytes and rates up and down, connections, the b32 of
-  each connected peer that holds every piece (`seeds`), phase and error. A
+  the complete prefix, bytes and rates up and down, connections, each
+  connected peer with the pieces it holds (`peers`: `{"host", "pieces", "of"}`,
+  `of` 0 before its bitfield), phase and error. A
   torrent's `torrent` comes with it once, when its info is known.
 - `storage-read` asks for at most `kStorageChunkBytes`; the client answers
   `storage-data` with exactly that many bytes, or `storage-done` with a fault. A

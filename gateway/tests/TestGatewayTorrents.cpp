@@ -123,7 +123,11 @@ std::optional<std::set<std::string>> fetchedFrom(
             if (state.infoHash != hash) {
                 continue;
             }
-            seeds.insert(state.seeds.begin(), state.seeds.end());
+            for (const i2p::TorrentPeer& peer : state.peers) {
+                if (peer.whole()) {
+                    seeds.insert(peer.host);
+                }
+            }
             // As a shelf does: a torrent whose check failed after its last piece goes on fetching.
             if (state.length > 0 && state.left == 0 && state.phase == i2p::TorrentPhase::eSeeding) {
                 return seeds;

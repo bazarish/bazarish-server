@@ -17,6 +17,7 @@
 #include <bazarish/Tls.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <set>
@@ -769,6 +770,7 @@ void Gateway::socketClosed(const http::SocketPtr& socket)
     const std::shared_ptr<Session> session = found->second.session;
     if (session->control == socket) {
         session->control.reset();
+        bazarish::log::info("session {}: its control socket closed", session->serial);
     }
     for (auto& [id, endpoint] : session->endpoints) {
         (void)id;
@@ -976,6 +978,8 @@ void Gateway::onHello(const http::SocketPtr& socket, const Frame& frame)
         connection = found->second;
         replaced = connection.session->control;
         connection.session->control = socket;
+        bazarish::log::info("session {}: a control socket joined{}", connection.session->serial,
+            replaced ? ", replacing an open one" : "");
         flowChanged_.notify_all();
         connection.session->replayHeld = !connection.session->streams.empty();
     }
@@ -1097,6 +1101,7 @@ bool Gateway::goneHereLocked(const std::string& host)
 void Gateway::onEndpointCreate(const std::shared_ptr<Session>& session,
     const http::SocketPtr& socket, const Frame& frame)
 {
+    const auto askedAt = std::chrono::steady_clock::now();
     const nlohmann::json body = bodyJson(frame);
     const std::string kind = body.value("kind", std::string());
     if (kind != "stream" && kind != "raw") {
@@ -1121,6 +1126,8 @@ void Gateway::onEndpointCreate(const std::shared_ptr<Session>& session,
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (session->endpoints.count(frame.ref) > 0) {
+            bazarish::log::info("session {}: destination {} asked again before it was answered",
+                session->serial, frame.ref);
             return;
         }
         full = session->retired || session->endpoints.size() >= kMaxEndpointsPerSession;
@@ -1201,9 +1208,16 @@ void Gateway::onEndpointCreate(const std::shared_ptr<Session>& session,
         const Bytes answer
             = encodeJson(FrameType::eOk, frame.ref, {{"host", entry->host}, {"kind", kind}});
         session->remember(frame.ref, answer);
-        if (const http::SocketPtr out = answerOn(*session, socket)) {
+        const http::SocketPtr out = answerOn(*session, socket);
+        if (out) {
             out->send(answer);
         }
+        bazarish::log::info("session {}: {} destination {} made as {} in {} ms{}", session->serial,
+            kind, frame.ref, entry->host,
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - askedAt)
+                .count(),
+            out ? "" : "; no socket to answer on, the answer waits for one");
     }
     statusBell_->ring();
 
@@ -2292,7 +2306,7 @@ void Gateway::statusLoop()
             for (const auto& [socket, connection] : connections_) {
                 (void)socket;
                 const std::shared_ptr<Session>& session = connection.session;
-                if (!session->control || !seen.insert(session).second) {
+                if (!seen.insert(session).second) {
                     continue;
                 }
                 for (const auto& [id, entry] : session->endpoints) {
@@ -2312,6 +2326,16 @@ void Gateway::statusLoop()
                             break;
                         }
                     }
+                    if (!session->control) {
+                        if (ready != entry->ready && !entry->changeAwaitsControl) {
+                            entry->changeAwaitsControl = true;
+                            bazarish::log::info("session {}: destination {} turned {} with no"
+                                                " control socket to tell",
+                                session->serial, id, ready ? "ready" : "unready");
+                        }
+                        continue;
+                    }
+                    entry->changeAwaitsControl = false;
                     const bool localRoute = entry->localRoute.load();
                     if (ready == entry->ready && in == entry->inboundTunnels
                         && out == entry->outboundTunnels && leases == entry->leaseSets
@@ -2320,6 +2344,11 @@ void Gateway::statusLoop()
                     }
                     if (!session->clientActive && ready == entry->ready) {
                         continue;
+                    }
+                    if (ready != entry->ready) {
+                        bazarish::log::info("session {}: destination {} told {}, tunnels {} in"
+                                            " and {} out",
+                            session->serial, id, ready ? "ready" : "unready", in, out);
                     }
                     entry->ready = ready;
                     entry->inboundTunnels = in;

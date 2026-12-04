@@ -83,6 +83,7 @@ std::shared_ptr<Session> SessionStore::open(const std::int64_t now)
 {
     const std::string cookie = toBase64Url(randomBytes(kSessionCookieBytes));
     std::shared_ptr<Session> session = std::make_shared<Session>(cookie, now);
+    session->serial = ++opened_;
     sessions_.emplace(cookie, session);
     return session;
 }

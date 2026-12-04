@@ -37,6 +37,8 @@ public:
     void remember(std::uint32_t ref, Bytes answer);
     std::optional<Bytes> answered(std::uint32_t ref) const;
 
+    // Names the session in the log; the cookie never goes there.
+    std::uint64_t serial = 0;
     http::SocketPtr control;
     // From ready on a rejoined control socket until the client resumes or sends anything else.
     bool replayHeld = false;
@@ -79,6 +81,7 @@ public:
 
 private:
     std::int64_t ttlSeconds_;
+    std::uint64_t opened_ = 0;
     std::map<std::string, std::shared_ptr<Session>> sessions_;
 };
 

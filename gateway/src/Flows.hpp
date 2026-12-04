@@ -56,6 +56,7 @@ struct EndpointEntry {
     int leaseSets = 0;
     std::atomic<bool> localRoute{false};
     bool reportedLocalRoute = false;
+    bool changeAwaitsControl = false;
 };
 
 struct StreamEntry {

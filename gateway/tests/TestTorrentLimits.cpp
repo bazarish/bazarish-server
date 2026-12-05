@@ -11,7 +11,6 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -115,15 +114,10 @@ try {
     settings.basePath = kPath;
     settings.stateDir = root / "state";
     settings.notFoundBody = "<html>nothing</html>";
-    const std::filesystem::path leftOver = settings.stateDir / "torrents" / "1" / "10" / "dht.dat";
-    std::filesystem::create_directories(leftOver.parent_path());
-    std::ofstream(leftOver) << "an earlier run's DHT";
 
     i2p::Router engine(i2p::offlineRouter(root / "i2p"));
     engine.start();
     Gateway gateway(settings, engine);
-    CHECK(!std::filesystem::exists(leftOver));
-    std::printf("TestTorrentLimits: torrent state from an earlier run is gone at start\n");
     const int port = gateway.start();
     CHECK(port > 0);
     const std::string fingerprint = gateway.fingerprint();
@@ -162,6 +156,12 @@ try {
     }
     CHECK(codeOf(openHost(one, nextRef(), keysText(i2p::Keys::generate()))) == "refused");
     std::printf("TestTorrentLimits: a session runs at most kMaxTorrentHostsPerSession hosts\n");
+    for (const auto& kept : std::filesystem::recursive_directory_iterator(root)) {
+        const std::filesystem::path extension = kept.path().extension();
+        CHECK(extension != ".torrent" && extension != ".magnet" && extension != ".resume" && extension != ".dht"
+            && kept.path().filename() != "dht.dat");
+    }
+    std::printf("TestTorrentLimits: the gateway keeps nothing of its torrents on disk\n");
 
     std::this_thread::sleep_for(kQuietPeriods * kTorrentStatesPeriod);
     const std::uint32_t settled = nextRef();

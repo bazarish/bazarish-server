@@ -142,11 +142,10 @@ std::optional<std::set<std::string>> fetchedFrom(
     return std::nullopt;
 }
 
-std::shared_ptr<i2p::TorrentHost> hostOn(i2p::Router& router, const std::filesystem::path& stateDir)
+std::shared_ptr<i2p::TorrentHost> hostOn(i2p::Router& router)
 {
     i2p::TorrentHostConfig config;
     config.label = "test torrents";
-    config.stateDir = stateDir;
     return router.openTorrents(config, i2p::Keys::generate());
 }
 
@@ -180,8 +179,8 @@ try {
     alice.start();
     CHECK(alice.capabilities().torrents);
 
-    const std::shared_ptr<i2p::TorrentHost> hers = hostOn(alice, root / "alice");
-    const std::shared_ptr<i2p::TorrentHost> his = hostOn(engine, root / "bob");
+    const std::shared_ptr<i2p::TorrentHost> hers = hostOn(alice);
+    const std::shared_ptr<i2p::TorrentHost> his = hostOn(engine);
     CHECK(hers->host().find(".b32.i2p") != std::string::npos);
     CHECK(testutil::waitFor([&]() { return hers->ready() && his->ready(); }, kReadyLimit));
 

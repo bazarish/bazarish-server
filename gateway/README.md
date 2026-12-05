@@ -40,7 +40,7 @@ section, stops it at start with an error that names the key.
 | `listen` | Host and port. The front reaches it here; clients never do |
 | `basePath` | The path the gateway answers at. Mandatory |
 | `publicAddress` | Where the front answers clients, `http(s)://host[:port]` with no path; the host may be an IPv4 or `[IPv6]` address. Only builds the link the admin panel shows |
-| `state` | Where the router keeps its netDb, keys and tunnels, the gateway its own identity and sealing key, and each session's torrents their engine state under `torrents/`, removed with the session and emptied when the gateway starts |
+| `state` | Where the router keeps its netDb, keys and tunnels and the gateway its own identity and sealing key; a session's torrents keep nothing on disk |
 | `reseed` | su3 archives a router with no peers starts from. Empty leaves the engine its built-in hosts |
 | `decoy.page`, `decoy.resource` | The length of a decoy answer, for a page and for a resource (asked with `?fast=true`): `maxBytes` and a list of `parts`, each a log-normal of `weight`, `medianBytes` and `sigma`. Every median lies between 1 and `maxBytes`. Unset: a page of median 30 KiB and sigma 1.0, a resource of median 15 KiB and sigma 1.5, both at most 1 MiB |
 | `sessionTtlSeconds` | How long a session outlives its last socket |

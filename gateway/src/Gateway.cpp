@@ -163,7 +163,7 @@ Gateway::Gateway(Settings settings, i2p::Router& router, OpsControl control)
         return options;
     }())
     , sessions_(settings_.sessionTtlSeconds)
-    , torrents_(router, settings_.stateDir / "torrents",
+    , torrents_(router,
           [this](const Session& session) {
               const std::lock_guard<std::mutex> lock(mutex_);
               return Presence{session.retired, session.control != nullptr, session.clientActive};

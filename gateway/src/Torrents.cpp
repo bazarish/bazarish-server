@@ -19,21 +19,6 @@ constexpr char kHostLabel[] = "Gateway torrents";
 constexpr char kInfoOverJoined[] = "the torrent's info is longer than a gateway carries";
 constexpr std::size_t kListSeparatorBytes = 1;
 
-void removeState(const std::filesystem::path& dir)
-{
-    std::error_code failed;
-    std::filesystem::remove_all(dir, failed);
-    if (failed) {
-        bazarish::log::warn("torrents: {} was not removed: {}", dir.string(), failed.message());
-    }
-}
-
-std::filesystem::path clearedRoot(std::filesystem::path root)
-{
-    std::filesystem::remove_all(root);
-    return root;
-}
-
 template <typename List>
 void requireAtMost(const List& list, const std::size_t most, const char* what)
 {
@@ -190,10 +175,8 @@ void StorageExchange::close()
     changed_.notify_all();
 }
 
-SessionTorrents::SessionTorrents(
-    i2p::Router& router, std::filesystem::path stateDir, std::weak_ptr<Session> session, SendFn send)
+SessionTorrents::SessionTorrents(i2p::Router& router, std::weak_ptr<Session> session, SendFn send)
     : router_(router)
-    , stateDir_(std::move(stateDir))
     , session_(session)
     , send_(send)
     , exchange_(std::make_shared<StorageExchange>(std::move(session), std::move(send)))
@@ -212,7 +195,6 @@ SessionTorrents::~SessionTorrents()
         host->host->stop();
     }
     hosts.clear();
-    removeState(stateDir_);
 }
 
 void SessionTorrents::answer(const Frame& frame, const nlohmann::json& body)
@@ -290,12 +272,10 @@ void SessionTorrents::open(const Frame& frame, const i2p::Keys& keys, const std:
     const nlohmann::json body = bodyJson(frame);
     i2p::TorrentHostConfig config;
     config.label = kHostLabel;
-    config.stateDir = stateDir_ / std::to_string(frame.ref);
     config.dht = body.value("dht", false);
     config.trackers = body.value("trackers", std::vector<std::string>());
     requireAtMost(config.trackers, kMaxTorrentTrackers, "trackers");
     const std::shared_ptr<Host> host = std::make_shared<Host>();
-    host->stateDir = config.stateDir;
     host->address = address;
     host->host = router_.openTorrents(config, keys);
     nlohmann::json opened = {{"host", host->host->host()}};
@@ -323,7 +303,6 @@ void SessionTorrents::stopHost(const std::uint32_t id)
     }
     exchange_->cancel(id);
     host->host->stop();
-    removeState(host->stateDir);
 }
 
 void SessionTorrents::add(Host& host, const std::uint32_t hostId, const nlohmann::json& body)
@@ -526,9 +505,8 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
     host->told.insert(telling.begin(), telling.end());
 }
 
-Torrents::Torrents(i2p::Router& router, std::filesystem::path stateRoot, PresenceFn presence)
+Torrents::Torrents(i2p::Router& router, PresenceFn presence)
     : router_(router)
-    , stateRoot_(clearedRoot(std::move(stateRoot)))
     , presence_(std::move(presence))
     , worker_([this]() { work(); })
     , pusher_([this]() { pushLoop(); })
@@ -578,8 +556,7 @@ bool Torrents::onFrame(const std::shared_ptr<Session>& session, const Frame& fra
         if (found != sessions_.end()) {
             torrents = found->second;
         } else if (!answer) {
-            torrents = std::make_shared<SessionTorrents>(
-                router_, stateRoot_ / std::to_string(session->serial), session, std::move(send));
+            torrents = std::make_shared<SessionTorrents>(router_, session, std::move(send));
             sessions_.emplace(session->serial, torrents);
         }
     }

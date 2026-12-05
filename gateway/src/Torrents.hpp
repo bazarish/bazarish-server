@@ -70,7 +70,7 @@ private:
 // The torrent hosts one session runs on the gateway's router.
 class SessionTorrents {
 public:
-    SessionTorrents(i2p::Router& router, std::filesystem::path stateDir, std::weak_ptr<Session> session, SendFn send);
+    SessionTorrents(i2p::Router& router, std::weak_ptr<Session> session, SendFn send);
     ~SessionTorrents();
     SessionTorrents(const SessionTorrents&) = delete;
     SessionTorrents& operator=(const SessionTorrents&) = delete;
@@ -90,7 +90,6 @@ public:
 private:
     struct Host {
         std::shared_ptr<i2p::TorrentHost> host;
-        std::filesystem::path stateDir;
         std::string address;
         std::set<i2p::TorrentHash> torrents;
         // Torrents whose .torrent went out on a control socket.
@@ -106,7 +105,6 @@ private:
     void pushHost(std::uint32_t id, const std::shared_ptr<Host>& host, const Presence& presence);
 
     i2p::Router& router_;
-    const std::filesystem::path stateDir_;
     const std::weak_ptr<Session> session_;
     const SendFn send_;
     const std::shared_ptr<StorageExchange> exchange_;
@@ -119,7 +117,7 @@ private:
 // Every session's torrents, their slow work on one thread and their states pushed on another.
 class Torrents {
 public:
-    Torrents(i2p::Router& router, std::filesystem::path stateRoot, PresenceFn presence);
+    Torrents(i2p::Router& router, PresenceFn presence);
     ~Torrents();
     Torrents(const Torrents&) = delete;
     Torrents& operator=(const Torrents&) = delete;
@@ -140,7 +138,6 @@ private:
     void pushLoop();
 
     i2p::Router& router_;
-    const std::filesystem::path stateRoot_;
     const PresenceFn presence_;
     mutable std::mutex mutex_;
     std::map<std::uint64_t, std::shared_ptr<SessionTorrents>> sessions_;

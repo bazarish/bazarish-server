@@ -958,8 +958,8 @@ file it asks the client for instead, at the torrent offset.
 - `torrent-add` carries `whole: true` when every file of the torrent is already
   with the client. The gateway then seeds it without reading it first. With
   `whole: false` it starts with the pieces its `have` names, a BitTorrent
-  bitfield in base64: the client checks the hashes of the pieces in its parts
-  before adding a torrent it was fetching.
+  bitfield in base64: the client checks the hashes of the pieces it holds before
+  adding a torrent it was fetching.
 - `torrent-states` tells, for each host, whether its destination is ready, and for
   each torrent its hash, name, length, bytes left, the complete prefix, bytes and
   rates up and down, connections, each connected peer with the pieces it holds
@@ -979,9 +979,11 @@ file it asks the client for instead, at the torrent offset.
   `kStorageChunkBytes`, answered by `storage-done`. A request not answered within
   `kStorageDeadline` fails the piece it was for, and an answer that comes later is
   dropped. `torrents-stop` fails its host's unanswered requests at once.
-- The client keeps a file being fetched as `<name>.part` and renames it once the
-  gateway says the torrent is whole. An encrypted torrent is ciphered and
-  deciphered by the client, at the same offsets, on every read and write.
+- The client keeps a file being fetched to a place of its user's as
+  `<name>.part` and renames it once the gateway says the torrent is whole; a
+  file kept in its encrypted file store it writes in place. An encrypted torrent
+  is ciphered and deciphered by the client, at the same offsets, on every read
+  and write.
 
 ## Meeting on the gateway
 
@@ -1191,7 +1193,7 @@ Both sides agree, so there is nothing to refuse.
 | `kMaxEndpointsPerSession` | 256 | Destinations one session holds: each is tunnels at the gateway |
 | `kMaxStreamsPerSession` | 1024 | Streams one session holds, dialled and accepted together |
 | `kMaxTorrentHostsPerSession` | 64 | Torrent hosts one session runs: each is a destination with tunnels and a disk thread at the gateway |
-| `kMaxTorrentsPerSession` | 256 | Torrents one session runs across its hosts: each keeps its `.torrent` on the gateway's disk |
+| `kMaxTorrentsPerSession` | 256 | Torrents one session runs across its hosts: each keeps its info and pieces in the gateway's memory |
 | `kMaxTorrentPeers` | 64 | Peers one `torrent-add` or `torrent-connect` names: each is a connection the gateway tries |
 | `kMaxTorrentTrackers` | 32 | Trackers one `torrents-open` names: each is announced to |
 | `kInboundQueue` | 8 | Unaccepted inbound streams per endpoint before the client resets the oldest |

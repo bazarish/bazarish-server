@@ -118,6 +118,8 @@ private:
         std::shared_ptr<Session> session;
         bool resumed = false;
         bool greeted = false;
+        // Parts are joined per socket: those of a socket that closed never get their last frame.
+        std::shared_ptr<FrameJoin> joined = std::make_shared<FrameJoin>();
     };
 
     std::shared_ptr<Session> sessionFor(const http::SocketPtr& socket) const;

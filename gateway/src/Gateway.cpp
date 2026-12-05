@@ -163,7 +163,11 @@ Gateway::Gateway(Settings settings, i2p::Router& router, OpsControl control)
         return options;
     }())
     , sessions_(settings_.sessionTtlSeconds)
-    , torrents_(router, settings_.stateDir / "torrents")
+    , torrents_(router, settings_.stateDir / "torrents",
+          [this](const Session& session) {
+              const std::lock_guard<std::mutex> lock(mutex_);
+              return Presence{session.retired, session.control != nullptr, session.clientActive};
+          })
     , direct_(settings_.direct)
     , serverLink_(settings_.server)
     , startedAt_(nowSeconds())
@@ -893,14 +897,23 @@ void Gateway::onFrame(const http::SocketPtr& socket, Frame arrived)
         onHello(socket, arrived);
         return;
     }
-    const std::shared_ptr<Session> session = sessionFor(socket);
+    std::shared_ptr<Session> session;
+    std::shared_ptr<FrameJoin> joining;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = connections_.find(socket);
+        if (found != connections_.end()) {
+            session = found->second.session;
+            joining = found->second.joined;
+        }
+    }
     if (session == nullptr) {
         const std::string why = "this socket belongs to no session";
         fail(socket, arrived.ref, Fault::eUnknownId, why);
         refuse(socket, why);
         return;
     }
-    const std::optional<Frame> joined = session->joined.take(std::move(arrived));
+    const std::optional<Frame> joined = joining->take(std::move(arrived));
     if (!joined.has_value()) {
         return;
     }
@@ -925,7 +938,9 @@ void Gateway::onFrame(const http::SocketPtr& socket, Frame arrived)
         replayDone(session);
     }
     if (Torrents::handles(frame.type)) {
-        torrents_.onFrame(session, frame, sendTo(session));
+        if (!torrents_.onFrame(session, frame, sendTo(session))) {
+            fail(socket, frame.ref, Fault::eRefused, "this session is closing");
+        }
         return;
     }
     switch (frame.type) {
@@ -1005,6 +1020,7 @@ void Gateway::onHello(const http::SocketPtr& socket, const Frame& frame)
     if (replaced && replaced != socket) {
         replaced->close();
     }
+    torrents_.rejoined(*connection.session);
 
     const nlohmann::json ready = {
         {"version", kProtocolVersion},
@@ -1302,6 +1318,7 @@ void Gateway::onLeaseSetRefresh(const std::shared_ptr<Session>& session,
         return;
     }
     std::shared_ptr<i2p::Endpoint> endpoint;
+    bool full = false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const std::shared_ptr<EndpointEntry> entry
@@ -1309,9 +1326,17 @@ void Gateway::onLeaseSetRefresh(const std::shared_ptr<Session>& session,
         if (entry != nullptr) {
             endpoint = entry->endpoint;
         }
+        full = session->retired || session->dialling.size() + session->looking >= kMaxDialsPerSession;
+        if (endpoint != nullptr && !full) {
+            ++session->looking;
+        }
     }
     if (endpoint == nullptr) {
         fail(socket, frame.ref, Fault::eNoEndpoint, "no such destination on this session");
+        return;
+    }
+    if (full) {
+        fail(socket, frame.ref, Fault::eRefused, "this session has as many dials and lookups as it may");
         return;
     }
     reapDials(false);
@@ -1330,6 +1355,7 @@ void Gateway::onLeaseSetRefresh(const std::shared_ptr<Session>& session,
             http::SocketPtr out;
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
+                --session->looking;
                 out = answerOn(*session, socket);
             }
             if (out) {
@@ -1341,6 +1367,10 @@ void Gateway::onLeaseSetRefresh(const std::shared_ptr<Session>& session,
         dialThreads_.push_back(DialThread{std::move(looking), done});
     } catch (const std::system_error& error) {
         bazarish::log::warn("no thread for a lease set lookup: {}", error.what());
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            --session->looking;
+        }
         fail(socket, frame.ref, Fault::eRefused, "the gateway has no room for another lookup");
     }
 }
@@ -1563,7 +1593,7 @@ void Gateway::onStreamOpen(const std::shared_ptr<Session>& session,
         if (session->dialling.count(frame.ref) > 0) {
             return;
         }
-        if (session->retired || session->dialling.size() >= kMaxDialsPerSession
+        if (session->retired || session->dialling.size() + session->looking >= kMaxDialsPerSession
             || session->streams.size() >= kMaxStreamsPerSession) {
             fail(socket, frame.ref, Fault::eRefused, "this session has as many streams as it may");
             return;

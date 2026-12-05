@@ -52,7 +52,8 @@ public:
     bool clientActive = false;
     SecretBytes key;
     std::set<std::string> tickets;
-    FrameJoin joined;
+    // Lease set lookups under way: each is a thread, counted with the dials.
+    std::size_t looking = 0;
 
     std::vector<Bytes> issueTickets(std::size_t count);
 

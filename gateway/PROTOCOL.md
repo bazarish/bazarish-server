@@ -508,8 +508,9 @@ datagram can be made to wait behind somebody else's file.
 
 A JSON body longer than the cap goes as `part` frames under its `ref`, each
 carrying the next bytes of the body, and then its own frame with the rest. The
-receiving side joins them by `ref`. Parts held at once are capped at
-`kMaxJoinedBytes`; more is a protocol violation.
+receiving side joins them by `ref` on the socket they came on, and drops them with
+that socket. Parts held at once are capped at `kMaxJoinedBytes`; more is a protocol
+violation, and so are parts whose last frame does not carry JSON.
 
 ### Identifiers
 
@@ -840,8 +841,9 @@ about to be wrong about something.
 
 `stream-open` carries the caller's whole deadline, not a per-attempt timeout,
 and no longer than `kMaxDialDeadline`; a longer one is a `bad-frame`. A session
-holds at most `kMaxDialsPerSession` dials at once, `kMaxEndpointsPerSession`
-destinations and `kMaxStreamsPerSession` streams; one more is `refused`.
+holds at most `kMaxDialsPerSession` dials and `lease-set-refresh` lookups at once,
+`kMaxEndpointsPerSession` destinations and `kMaxStreamsPerSession` streams; one more
+is `refused`.
 A LeaseSet that is not in the netDb yet is the one reason to dial again: the
 gateway asks again as soon as a lookup comes back empty, until the deadline. A
 router that knows no floodfill has nobody to ask, and the dial ends at once
@@ -945,24 +947,38 @@ file it asks the client for instead, at the torrent offset.
 - `torrents-open` starts a torrent host on the destination of the keys it
   carries, and its `ref` is the host's identifier. `ready` lists the hosts a
   rejoined session still runs in `"torrentHosts"`; a client opens the others
-  again with the same keys and adds their torrents again.
+  again with the same keys and adds their torrents again. A destination already
+  running torrents for this session or for another one with a control socket is
+  `refused`; one running for a session without a control socket stops there and
+  opens here.
+- A session runs at most `kMaxTorrentHostsPerSession` hosts and
+  `kMaxTorrentsPerSession` torrents across them; a `torrents-open` names at most
+  `kMaxTorrentTrackers` trackers, and a `torrent-add` or `torrent-connect` at most
+  `kMaxTorrentPeers` peers. One more is `refused`.
 - `torrent-add` carries `whole: true` when every file of the torrent is already
   with the client. The gateway then seeds it without reading it first. With
   `whole: false` it starts with the pieces its `have` names, a BitTorrent
   bitfield in base64: the client checks the hashes of the pieces in its parts
   before adding a torrent it was fetching.
-- `torrent-states` comes every `kTorrentStatesPeriod` for each host: whether its
-  destination is ready, and for each torrent its hash, name, length, bytes left,
-  the complete prefix, bytes and rates up and down, connections, each
-  connected peer with the pieces it holds (`peers`: `{"host", "pieces", "of"}`,
-  `of` 0 before its bitfield), phase and error. A
-  torrent's `torrent` comes with it once, when its info is known.
+- `torrent-states` tells, for each host, whether its destination is ready, and for
+  each torrent its hash, name, length, bytes left, the complete prefix, bytes and
+  rates up and down, connections, each connected peer with the pieces it holds
+  (`peers`: `{"host", "pieces", "of"}`, `of` 0 before its bitfield), phase and
+  error. A name that is not UTF-8 has U+FFFD for each byte that does not read. The
+  gateway looks at each host every `kTorrentStatesPeriod` and sends its states when
+  they changed; to an idle client, only when readiness, a phase, an error or the
+  bytes left, up or down changed, a torrent came or went, or a `torrent` is due. A
+  new control socket gets them all again.
+- A torrent's `torrent` comes with its states once, when its info is known, and
+  only while the document stays within `kMaxJoinedBytes`; one that does not fit
+  waits for a later document. A torrent whose info alone would not fit is told
+  `failed` and removed from its host.
 - `storage-read` asks for at most `kStorageChunkBytes`; the client answers
   `storage-data` with exactly that many bytes, or `storage-done` with a fault. A
   piece is read as several requests at once. `storage-write` carries at most
   `kStorageChunkBytes`, answered by `storage-done`. A request not answered within
   `kStorageDeadline` fails the piece it was for, and an answer that comes later is
-  dropped.
+  dropped. `torrents-stop` fails its host's unanswered requests at once.
 - The client keeps a file being fetched as `<name>.part` and renames it once the
   gateway says the torrent is whole. An encrypted torrent is ciphered and
   deciphered by the client, at the same offsets, on every read and write.
@@ -1171,9 +1187,13 @@ Both sides agree, so there is nothing to refuse.
 | `kStreamWindowBytes` | 262144 | The in-flight allowance per stream per direction. It is also the retained buffer a reconnect replays from, and the most an unaccepted inbound stream can cost the gateway |
 | `kDialRetryDelay` | 2 s | How long the gateway waits before it watches the server link again after the watch dropped |
 | `kMaxDialDeadline` | 90 s | The longest dial a client makes, a file or a pairing. A dial is a thread at the gateway, so its life is bounded |
-| `kMaxDialsPerSession` | 64 | Dials one session has under way at once |
+| `kMaxDialsPerSession` | 64 | Dials and lease set lookups one session has under way at once: each is a thread at the gateway |
 | `kMaxEndpointsPerSession` | 256 | Destinations one session holds: each is tunnels at the gateway |
 | `kMaxStreamsPerSession` | 1024 | Streams one session holds, dialled and accepted together |
+| `kMaxTorrentHostsPerSession` | 64 | Torrent hosts one session runs: each is a destination with tunnels and a disk thread at the gateway |
+| `kMaxTorrentsPerSession` | 256 | Torrents one session runs across its hosts: each keeps its `.torrent` on the gateway's disk |
+| `kMaxTorrentPeers` | 64 | Peers one `torrent-add` or `torrent-connect` names: each is a connection the gateway tries |
+| `kMaxTorrentTrackers` | 32 | Trackers one `torrents-open` names: each is announced to |
 | `kInboundQueue` | 8 | Unaccepted inbound streams per endpoint before the client resets the oldest |
 | `kDatagramQueue` | 64 | Received datagrams held per endpoint, at either end |
 | `kForegroundKeepaliveMin`, `kForegroundKeepaliveMax` | 30 s, 70 s | The range the silence before a ping is drawn in while the app is in front: a silently lost link shows within about a minute and a half |

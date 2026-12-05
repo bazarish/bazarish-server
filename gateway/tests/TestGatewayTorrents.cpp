@@ -68,9 +68,9 @@ Bytes randomBytes(const std::size_t size, std::mt19937& random)
 }
 
 // A test cipher: each byte keyed by its torrent offset, the same call both ways.
-void shuffle(const std::uint64_t offset, std::uint8_t* const data, const std::size_t size)
+void shuffle(const std::uint64_t offset, const ByteBuffer data)
 {
-    for (std::size_t i = 0; i < size; ++i) {
+    for (std::size_t i = 0; i < data.size(); ++i) {
         data[i] ^= static_cast<std::uint8_t>((offset + i) * 7 + 3);
     }
 }
@@ -246,7 +246,7 @@ try {
     {
         const Bytes plain = randomBytes(kFileBytes, random);
         Bytes sealed = plain;
-        shuffle(0, sealed.data(), sealed.size());
+        shuffle(0, sealed);
         const std::filesystem::path seeded = root / "alice-seeds" / "secret.bin";
         write(seeded, plain);
         const Bytes torrent = torrentOf("secret.bin", sealed);

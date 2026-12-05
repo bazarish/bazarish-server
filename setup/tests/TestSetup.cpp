@@ -283,6 +283,18 @@ void checkHosts(const fs::path& root)
         == bazarish::setup::gatewayLink(gatewayHost));
 }
 
+void checkLinkedStateRefused(const fs::path& root)
+{
+    const Layout layout = layoutUnder(root);
+    const fs::path elsewhere = root / "elsewhere";
+    fs::create_directories(elsewhere);
+    fs::create_directories(layout.stateDir);
+    fs::create_directory_symlink(elsewhere, layout.stateDir / bazarish::setup::kindName(Kind::eGateway));
+    CHECK_THROWS(bazarish::setup::init(layout, Kind::eGateway));
+    CHECK(fs::is_empty(elsewhere));
+    CHECK(!fs::exists(layout.configDir / (bazarish::setup::kindName(Kind::eGateway) + ".json")));
+}
+
 }  // namespace
 
 int main()
@@ -298,6 +310,7 @@ try {
             Kind::eServerCore});
     checkListenRelinksHere(root / "relinked");
     checkHosts(root / "hosts");
+    checkLinkedStateRefused(root / "linked");
 
     std::printf("TestSetup OK\n");
     return 0;

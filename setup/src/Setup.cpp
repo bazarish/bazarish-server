@@ -142,10 +142,19 @@ void own(const Layout& layout, const fs::path& path, const bool recursive)
         }
     };
     chownOne(path);
-    if (recursive && fs::is_directory(path)) {
-        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(path)) {
+    if (recursive && fs::is_directory(fs::symlink_status(path))) {
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(path, fs::directory_options::none)) {
             chownOne(entry.path());
         }
+    }
+}
+
+// Under a folder the service user owns: a link there could hand root's writes and chown elsewhere.
+void requireOwnFolder(const fs::path& path)
+{
+    const fs::file_status status = fs::symlink_status(path);
+    if (fs::is_symlink(status) || (fs::exists(status) && !fs::is_directory(status))) {
+        throw std::runtime_error(path.string() + " is not a folder of its own");
     }
 }
 
@@ -438,7 +447,9 @@ Changed init(const Layout& layout, const Kind kind)
     fs::create_directories(layout.configDir);
     const nlohmann::json config = freshConfig(layout, kind);
     const fs::path state = config.at(kState).get<std::string>();
+    requireOwnFolder(state);
     fs::create_directories(state);
+    requireOwnFolder(state);
     writePrivateFile(configOf(layout, kind), config.dump(kJsonIndent) + "\n");
     const Peer made = peerOf(layout, kind, true);
     own(layout, state, true);

@@ -987,6 +987,11 @@ file it asks the client for instead, at the torrent offset.
   states of both sides name the other host as a peer and count the bytes. Once
   every piece is in, or once a piece cannot be read, written or fails its hash,
   the engine takes the torrent on with the pieces written so far.
+- A fetch the engine runs moves inside the gateway the same way once a peer the
+  client named in `torrent-add` or `torrent-connect`, or one the engine is
+  connected to, is a host of this gateway that seeds the torrent whole. The gateway
+  looks at every `kTorrentStatesPeriod`. A seed whose copy failed is not taken
+  again for that torrent.
 - The client keeps a file being fetched to a place of its user's as
   `<name>.part` and renames it once the gateway says the torrent is whole; a
   file kept in its encrypted file store it writes in place. An encrypted torrent

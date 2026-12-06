@@ -298,10 +298,83 @@ void SessionTorrents::handOver()
         ending_.erase(out, ending_.end());
     }
     for (const auto& [host, copy] : ended) {
+        const i2p::TorrentAdd add = copy->handover();
+        if (!add.whole) {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            host->failed[add.infoHash].insert(copy->source());
+        }
         try {
-            host->host->add(copy->handover());
+            host->host->add(add);
         } catch (const std::exception& error) {
             bazarish::log::warn("torrents: a copied torrent did not reach the engine: {}", error.what());
+        }
+    }
+}
+
+bool SessionTorrents::copyLocally(
+    const std::uint32_t hostId, Host& host, const i2p::TorrentAdd& add, const std::vector<std::string>& peers)
+{
+    std::optional<LocalSeed> seed = findSeed_(peers, add.infoHash);
+    if (!seed.has_value() || (seed->owner.get() == this && seed->host == hostId)) {
+        return false;
+    }
+    const auto copy = std::make_shared<LocalCopy>(
+        seed->torrentFile, add, seed->address, host.address, seed->owner->storeOf(seed->host, add.infoHash));
+    seed->owner->serve(seed->host, copy);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    host.copies[add.infoHash] = copy;
+    host.torrents.insert(add.infoHash);
+    return true;
+}
+
+void SessionTorrents::seekSeeds()
+{
+    std::vector<std::pair<std::uint32_t, std::shared_ptr<Host>>> hosts;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        hosts.assign(hosts_.begin(), hosts_.end());
+    }
+    for (const auto& [id, host] : hosts) {
+        for (const i2p::TorrentState& state : host->host->states()) {
+            if (state.phase != i2p::TorrentPhase::eFetchingInfo && state.phase != i2p::TorrentPhase::eDownloading) {
+                continue;
+            }
+            i2p::TorrentAdd add;
+            std::set<std::string> peers;
+            {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                const auto fetch = host->fetches.find(state.infoHash);
+                if (fetch == host->fetches.end() || host->copies.count(state.infoHash) > 0) {
+                    continue;
+                }
+                add = fetch->second;
+                peers = host->named[state.infoHash];
+                for (const i2p::TorrentPeer& peer : state.peers) {
+                    peers.insert(peer.host);
+                }
+                for (const std::string& gone : host->failed[state.infoHash]) {
+                    peers.erase(gone);
+                }
+            }
+            add.have = state.have;
+            add.whole = false;
+            if (peers.empty()) {
+                continue;
+            }
+            const std::vector<std::string> candidates(peers.begin(), peers.end());
+            if (!findSeed_(candidates, add.infoHash).has_value()) {
+                continue;
+            }
+            host->host->remove(add.infoHash, false);
+            bool moved = false;
+            try {
+                moved = copyLocally(id, *host, add, candidates);
+            } catch (const std::exception& error) {
+                bazarish::log::warn("torrents: a fetch did not move to a seed on this gateway: {}", error.what());
+            }
+            if (!moved) {
+                host->host->add(add);
+            }
         }
     }
 }
@@ -413,18 +486,11 @@ void SessionTorrents::add(Host& host, const std::uint32_t hostId, const nlohmann
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         held = host.torrents.count(add.infoHash) > 0;
+        host.fetches[add.infoHash] = add;
+        host.named[add.infoHash].insert(add.peers.begin(), add.peers.end());
     }
-    if (!held) {
-        if (std::optional<LocalSeed> seed = findSeed_(add.peers, add.infoHash);
-            seed.has_value() && !(seed->owner.get() == this && seed->host == hostId)) {
-            const auto copy = std::make_shared<LocalCopy>(seed->torrentFile, add, seed->address, host.address,
-                seed->owner->storeOf(seed->host, add.infoHash));
-            seed->owner->serve(seed->host, copy);
-            const std::lock_guard<std::mutex> lock(mutex_);
-            host.copies[add.infoHash] = copy;
-            host.torrents.insert(add.infoHash);
-            return;
-        }
+    if (!held && copyLocally(hostId, host, add, add.peers)) {
+        return;
     }
     host.host->add(add);
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -448,7 +514,15 @@ void SessionTorrents::onFrame(const Frame& frame)
             case FrameType::eTorrentConnect: {
                 const std::vector<std::string> peers = body.at("peers").get<std::vector<std::string>>();
                 requireAtMost(peers, kMaxTorrentPeers, "peers");
-                host->host->connect(i2p::torrentHashFromText(body.at("infohash").get<std::string>()), peers);
+                const i2p::TorrentHash hash = i2p::torrentHashFromText(body.at("infohash").get<std::string>());
+                {
+                    const std::lock_guard<std::mutex> lock(mutex_);
+                    std::set<std::string>& named = host->named[hash];
+                    if (named.size() + peers.size() <= kMaxTorrentPeers) {
+                        named.insert(peers.begin(), peers.end());
+                    }
+                }
+                host->host->connect(hash, peers);
                 break;
             }
             case FrameType::eTorrentFindPeers: {
@@ -471,6 +545,9 @@ void SessionTorrents::onFrame(const Frame& frame)
                     host->told.erase(hash);
                     host->copiedUp.erase(hash);
                     host->copiedDown.erase(hash);
+                    host->fetches.erase(hash);
+                    host->named.erase(hash);
+                    host->failed.erase(hash);
                     if (const auto found = host->copies.find(hash); found != host->copies.end()) {
                         copy = std::move(found->second);
                         host->copies.erase(found);
@@ -499,6 +576,7 @@ void SessionTorrents::onFrame(const Frame& frame)
 void SessionTorrents::pushStates(const Presence& presence)
 {
     handOver();
+    seekSeeds();
     if (!presence.connected) {
         return;
     }

@@ -118,6 +118,10 @@ private:
         // Bytes ended copies moved, which the engine's counts do not hold.
         std::map<i2p::TorrentHash, std::uint64_t> copiedUp;
         std::map<i2p::TorrentHash, std::uint64_t> copiedDown;
+        std::map<i2p::TorrentHash, i2p::TorrentAdd> fetches;
+        // The peers the client named, and the local seeds a copy from failed.
+        std::map<i2p::TorrentHash, std::set<std::string>> named;
+        std::map<i2p::TorrentHash, std::set<std::string>> failed;
     };
 
     void answer(const Frame& frame, const nlohmann::json& body);
@@ -126,6 +130,8 @@ private:
     std::size_t torrentCount() const;
     void pushHost(std::uint32_t id, const std::shared_ptr<Host>& host, const Presence& presence);
     void handOver();
+    void seekSeeds();
+    bool copyLocally(std::uint32_t hostId, Host& host, const i2p::TorrentAdd& add, const std::vector<std::string>& peers);
     void end(std::shared_ptr<LocalCopy> copy);
 
     i2p::Router& router_;

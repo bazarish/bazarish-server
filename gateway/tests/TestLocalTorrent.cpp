@@ -31,6 +31,8 @@ constexpr std::size_t kFileBytes = 5 * kPieceBytes + 1234;
 // Far below what a fresh destination needs to be found in I2P at all.
 constexpr std::chrono::milliseconds kLocalLimit{20000};
 constexpr unsigned kSeed = 20261206;
+// Long enough for a push of states to have looked for seeds.
+constexpr std::chrono::milliseconds kQuietSpell{5000};
 constexpr std::size_t kSpoiledPiece = 2;
 // Unlike the zeros a part starts with.
 constexpr std::uint8_t kSpoiledByte = 0xa5;
@@ -234,6 +236,38 @@ try {
         CHECK(!std::equal(part.begin() + kSpoiledPiece * kPieceBytes, part.begin() + (kSpoiledPiece + 1) * kPieceBytes,
             spoiled.begin() + kSpoiledPiece * kPieceBytes));
         std::printf("TestLocalTorrent: a piece that fails its hash is not written\n");
+    }
+
+    {
+        const Bytes plain = randomBytes(kFileBytes, random);
+        const Bytes torrent = torrentOf("later.bin", plain);
+        const i2p::TorrentHash hash = i2p::readTorrentFile(torrent).infoHash;
+        const std::filesystem::path fetched = root / "carol" / "later.bin";
+        fetch(*theirs, hash, fetched, hers->host());
+        CHECK(testutil::waitFor([&]() { return stateOf(*theirs, hash).has_value(); }));
+        const std::filesystem::path seeded = root / "alice" / "later.bin";
+        write(seeded, plain);
+        seed(*hers, seeded, torrent);
+        CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }, kLocalLimit));
+        std::printf("TestLocalTorrent: a fetch moves inside the gateway once its named peer seeds there\n");
+    }
+
+    {
+        const Bytes plain = randomBytes(kFileBytes, random);
+        const Bytes torrent = torrentOf("named.bin", plain);
+        const std::filesystem::path seeded = root / "alice" / "named.bin";
+        write(seeded, plain);
+        const i2p::TorrentHash hash = seed(*hers, seeded, torrent);
+        const std::filesystem::path fetched = root / "carol" / "named.bin";
+        i2p::TorrentAdd add;
+        add.infoHash = hash;
+        add.dataPath = fetched;
+        theirs->add(add);
+        CHECK(testutil::waitFor([&]() { return stateOf(*theirs, hash).has_value(); }));
+        CHECK(!testutil::waitFor([&]() { return read(fetched) == plain; }, kQuietSpell));
+        theirs->connect(hash, {hers->host()});
+        CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }, kLocalLimit));
+        std::printf("TestLocalTorrent: a fetch moves inside the gateway once it is told of a seed there\n");
     }
 
     hers->stop();

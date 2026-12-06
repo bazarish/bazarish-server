@@ -25,6 +25,7 @@ public:
     LocalCopy& operator=(const LocalCopy&) = delete;
 
     const i2p::TorrentHash& infoHash() const { return fetch_.infoHash; }
+    const std::string& source() const { return source_; }
     const Bytes& torrentFile() const { return fetch_.torrentFile; }
     bool ended() const { return ended_.load(); }
     std::uint64_t moved() const;

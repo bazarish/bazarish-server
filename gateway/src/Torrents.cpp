@@ -175,11 +175,13 @@ void StorageExchange::close()
     changed_.notify_all();
 }
 
-SessionTorrents::SessionTorrents(i2p::Router& router, std::weak_ptr<Session> session, SendFn send)
+SessionTorrents::SessionTorrents(
+    i2p::Router& router, std::weak_ptr<Session> session, SendFn send, LocalSeedFn findSeed)
     : router_(router)
     , session_(session)
     , send_(send)
     , exchange_(std::make_shared<StorageExchange>(std::move(session), std::move(send)))
+    , findSeed_(std::move(findSeed))
 {
 }
 
@@ -227,6 +229,81 @@ std::optional<std::uint32_t> SessionTorrents::hostAt(const std::string& address)
         }
     }
     return std::nullopt;
+}
+
+std::optional<Bytes> SessionTorrents::seeds(const std::uint32_t id, const i2p::TorrentHash& infoHash) const
+{
+    const std::shared_ptr<Host> host = hostOf(id);
+    if (host == nullptr) {
+        return std::nullopt;
+    }
+    for (const i2p::TorrentState& state : host->host->states()) {
+        if (state.infoHash == infoHash && state.phase == i2p::TorrentPhase::eSeeding) {
+            Bytes torrentFile = host->host->torrentFile(infoHash);
+            return torrentFile.empty() ? std::nullopt : std::optional<Bytes>(std::move(torrentFile));
+        }
+    }
+    return std::nullopt;
+}
+
+i2p::TorrentStore SessionTorrents::storeOf(const std::uint32_t id, const i2p::TorrentHash& infoHash) const
+{
+    const std::weak_ptr<StorageExchange> exchange = exchange_;
+    return i2p::TorrentStore{
+        [exchange, id, infoHash](const std::uint64_t offset, const ByteBuffer data) {
+            const std::shared_ptr<StorageExchange> held = exchange.lock();
+            return held != nullptr && held->read(id, infoHash, offset, data);
+        },
+        [exchange, id, infoHash](const std::uint64_t offset, const ByteView data) {
+            const std::shared_ptr<StorageExchange> held = exchange.lock();
+            return held != nullptr && held->write(id, infoHash, offset, data);
+        }};
+}
+
+void SessionTorrents::serve(const std::uint32_t id, const std::shared_ptr<LocalCopy>& copy)
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (const auto found = hosts_.find(id); found != hosts_.end()) {
+        found->second->served.push_back(copy);
+    }
+}
+
+void SessionTorrents::end(std::shared_ptr<LocalCopy> copy)
+{
+    copy->stop();
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ending_.push_back(std::move(copy));
+}
+
+void SessionTorrents::handOver()
+{
+    std::vector<std::pair<std::shared_ptr<Host>, std::shared_ptr<LocalCopy>>> ended;
+    std::vector<std::shared_ptr<LocalCopy>> released;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& [id, host] : hosts_) {
+            for (auto copy = host->copies.begin(); copy != host->copies.end();) {
+                if (copy->second->ended()) {
+                    host->copiedDown[copy->first] += copy->second->moved();
+                    ended.emplace_back(host, std::move(copy->second));
+                    copy = host->copies.erase(copy);
+                } else {
+                    ++copy;
+                }
+            }
+        }
+        const auto out = std::partition(
+            ending_.begin(), ending_.end(), [](const std::shared_ptr<LocalCopy>& copy) { return !copy->ended(); });
+        released.assign(std::make_move_iterator(out), std::make_move_iterator(ending_.end()));
+        ending_.erase(out, ending_.end());
+    }
+    for (const auto& [host, copy] : ended) {
+        try {
+            host->host->add(copy->handover());
+        } catch (const std::exception& error) {
+            bazarish::log::warn("torrents: a copied torrent did not reach the engine: {}", error.what());
+        }
+    }
 }
 
 std::vector<std::uint32_t> SessionTorrents::hostIds() const
@@ -292,6 +369,7 @@ void SessionTorrents::open(const Frame& frame, const i2p::Keys& keys, const std:
 void SessionTorrents::stopHost(const std::uint32_t id)
 {
     std::shared_ptr<Host> host;
+    std::map<i2p::TorrentHash, std::shared_ptr<LocalCopy>> copies;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto found = hosts_.find(id);
@@ -300,8 +378,12 @@ void SessionTorrents::stopHost(const std::uint32_t id)
         }
         host = std::move(found->second);
         hosts_.erase(found);
+        copies.swap(host->copies);
     }
     exchange_->cancel(id);
+    for (auto& [hash, copy] : copies) {
+        end(std::move(copy));
+    }
     host->host->stop();
 }
 
@@ -326,16 +408,24 @@ void SessionTorrents::add(Host& host, const std::uint32_t hostId, const nlohmann
             throw ProtocolError(Fault::eRefused, "this session runs as many torrents as it may");
         }
     }
-    const std::weak_ptr<StorageExchange> exchange = exchange_;
-    add.store = std::make_shared<const i2p::TorrentStore>(i2p::TorrentStore{
-        [exchange, hostId, hash = add.infoHash](const std::uint64_t offset, const ByteBuffer data) {
-            const std::shared_ptr<StorageExchange> held = exchange.lock();
-            return held != nullptr && held->read(hostId, hash, offset, data);
-        },
-        [exchange, hostId, hash = add.infoHash](const std::uint64_t offset, const ByteView data) {
-            const std::shared_ptr<StorageExchange> held = exchange.lock();
-            return held != nullptr && held->write(hostId, hash, offset, data);
-        }});
+    add.store = std::make_shared<const i2p::TorrentStore>(storeOf(hostId, add.infoHash));
+    bool held = false;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        held = host.torrents.count(add.infoHash) > 0;
+    }
+    if (!held) {
+        if (std::optional<LocalSeed> seed = findSeed_(add.peers, add.infoHash);
+            seed.has_value() && !(seed->owner.get() == this && seed->host == hostId)) {
+            const auto copy = std::make_shared<LocalCopy>(seed->torrentFile, add, seed->address, host.address,
+                seed->owner->storeOf(seed->host, add.infoHash));
+            seed->owner->serve(seed->host, copy);
+            const std::lock_guard<std::mutex> lock(mutex_);
+            host.copies[add.infoHash] = copy;
+            host.torrents.insert(add.infoHash);
+            return;
+        }
+    }
     host.host->add(add);
     const std::lock_guard<std::mutex> lock(mutex_);
     host.torrents.insert(add.infoHash);
@@ -374,9 +464,21 @@ void SessionTorrents::onFrame(const Frame& frame)
             case FrameType::eTorrentRemove: {
                 const i2p::TorrentHash hash = i2p::torrentHashFromText(body.at("infohash").get<std::string>());
                 host->host->remove(hash, false);
-                const std::lock_guard<std::mutex> lock(mutex_);
-                host->torrents.erase(hash);
-                host->told.erase(hash);
+                std::shared_ptr<LocalCopy> copy;
+                {
+                    const std::lock_guard<std::mutex> lock(mutex_);
+                    host->torrents.erase(hash);
+                    host->told.erase(hash);
+                    host->copiedUp.erase(hash);
+                    host->copiedDown.erase(hash);
+                    if (const auto found = host->copies.find(hash); found != host->copies.end()) {
+                        copy = std::move(found->second);
+                        host->copies.erase(found);
+                    }
+                }
+                if (copy != nullptr) {
+                    end(std::move(copy));
+                }
                 break;
             }
             case FrameType::eTorrentsStop:
@@ -396,6 +498,7 @@ void SessionTorrents::onFrame(const Frame& frame)
 
 void SessionTorrents::pushStates(const Presence& presence)
 {
+    handOver();
     if (!presence.connected) {
         return;
     }
@@ -419,11 +522,45 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
 {
     std::set<i2p::TorrentHash> told;
     std::uint64_t generation = 0;
+    std::map<i2p::TorrentHash, std::shared_ptr<LocalCopy>> copies;
+    std::vector<std::shared_ptr<LocalCopy>> served;
+    std::vector<std::shared_ptr<LocalCopy>> released;
+    std::map<i2p::TorrentHash, std::uint64_t> copiedUp;
+    std::map<i2p::TorrentHash, std::uint64_t> copiedDown;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         told = host->told;
         generation = generation_;
+        copies = host->copies;
+        for (std::shared_ptr<LocalCopy>& copy : host->served) {
+            if (copy->ended()) {
+                host->copiedUp[copy->infoHash()] += copy->moved();
+                released.push_back(std::move(copy));
+            } else {
+                served.push_back(copy);
+            }
+        }
+        std::erase(host->served, nullptr);
+        copiedUp = host->copiedUp;
+        copiedDown = host->copiedDown;
     }
+    std::vector<i2p::TorrentState> states = host->host->states();
+    for (i2p::TorrentState& state : states) {
+        state.uploaded += copiedUp[state.infoHash];
+        state.downloaded += copiedDown[state.infoHash];
+        for (const std::shared_ptr<LocalCopy>& copy : served) {
+            if (copy->infoHash() == state.infoHash) {
+                copy->addTo(state);
+            }
+        }
+    }
+    for (const auto& [hash, copy] : copies) {
+        states.push_back(copy->state());
+    }
+    const auto torrentFileOf = [&](const i2p::TorrentHash& hash) {
+        const auto copy = copies.find(hash);
+        return copy != copies.end() ? copy->second->torrentFile() : host->host->torrentFile(hash);
+    };
     const bool ready = host->host->ready();
     const std::size_t envelope = nlohmann::json{{"ready", ready}, {"torrents", nlohmann::json::array()}}.dump().size();
     std::size_t bytes = envelope;
@@ -436,10 +573,10 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
     };
     std::vector<WithInfo> withInfo;
     std::vector<i2p::TorrentHash> overJoined;
-    for (i2p::TorrentState& state : host->host->states()) {
+    for (i2p::TorrentState& state : states) {
         std::optional<nlohmann::json> carried;
         if (state.length > 0 && told.count(state.infoHash) == 0) {
-            const Bytes torrentFile = host->host->torrentFile(state.infoHash);
+            const Bytes torrentFile = torrentFileOf(state.infoHash);
             if (!torrentFile.empty()) {
                 nlohmann::json with = torrentStateJson(state);
                 with["torrent"] = toBase64(torrentFile);
@@ -503,6 +640,11 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
     host->sentDocument = documentText;
     host->sentProgress = progressText;
     host->told.insert(telling.begin(), telling.end());
+    for (const auto& [hash, copy] : copies) {
+        if (host->told.count(hash) > 0) {
+            copy->begin();
+        }
+    }
 }
 
 Torrents::Torrents(i2p::Router& router, PresenceFn presence)
@@ -556,7 +698,10 @@ bool Torrents::onFrame(const std::shared_ptr<Session>& session, const Frame& fra
         if (found != sessions_.end()) {
             torrents = found->second;
         } else if (!answer) {
-            torrents = std::make_shared<SessionTorrents>(router_, session, std::move(send));
+            torrents = std::make_shared<SessionTorrents>(router_, session, std::move(send),
+                [this](const std::vector<std::string>& peers, const i2p::TorrentHash& infoHash) {
+                    return localSeed(peers, infoHash);
+                });
             sessions_.emplace(session->serial, torrents);
         }
     }
@@ -612,6 +757,30 @@ void Torrents::open(const std::shared_ptr<SessionTorrents>& torrents, const Fram
     } catch (const std::exception& error) {
         torrents->refuse(frame, Fault::eRefused, error.what());
     }
+}
+
+std::optional<LocalSeed> Torrents::localSeed(
+    const std::vector<std::string>& peers, const i2p::TorrentHash& infoHash) const
+{
+    std::vector<std::shared_ptr<SessionTorrents>> all;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& [serial, torrents] : sessions_) {
+            all.push_back(torrents);
+        }
+    }
+    for (const std::string& peer : peers) {
+        for (const std::shared_ptr<SessionTorrents>& torrents : all) {
+            const std::optional<std::uint32_t> id = torrents->hostAt(peer);
+            if (!id.has_value()) {
+                continue;
+            }
+            if (std::optional<Bytes> torrentFile = torrents->seeds(*id, infoHash)) {
+                return LocalSeed{torrents, *id, peer, std::move(*torrentFile)};
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::vector<std::uint32_t> Torrents::hostIds(const Session& session) const

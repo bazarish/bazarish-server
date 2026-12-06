@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #pragma once
 
+#include "LocalCopy.hpp"
 #include "Sessions.hpp"
 
 #include <bazarish/GatewayProtocol.hpp>
@@ -32,6 +33,18 @@ struct Presence {
     bool active = false;
 };
 using PresenceFn = std::function<Presence(const Session& session)>;
+
+class SessionTorrents;
+
+struct LocalSeed {
+    std::shared_ptr<SessionTorrents> owner;
+    std::uint32_t host = 0;
+    std::string address;
+    Bytes torrentFile;
+};
+// A host of this gateway among peers that seeds the torrent whole.
+using LocalSeedFn = std::function<std::optional<LocalSeed>(const std::vector<std::string>& peers,
+    const i2p::TorrentHash& infoHash)>;
 
 // Storage reads and writes a session's client answers, waited for by its hosts' disk threads.
 class StorageExchange {
@@ -70,7 +83,7 @@ private:
 // The torrent hosts one session runs on the gateway's router.
 class SessionTorrents {
 public:
-    SessionTorrents(i2p::Router& router, std::weak_ptr<Session> session, SendFn send);
+    SessionTorrents(i2p::Router& router, std::weak_ptr<Session> session, SendFn send, LocalSeedFn findSeed);
     ~SessionTorrents();
     SessionTorrents(const SessionTorrents&) = delete;
     SessionTorrents& operator=(const SessionTorrents&) = delete;
@@ -81,6 +94,10 @@ public:
     void refuse(const Frame& frame, Fault fault, const std::string& why);
     void answered(const Frame& frame) { exchange_->answered(frame); }
     std::optional<std::uint32_t> hostAt(const std::string& address) const;
+    // The torrent's file when the host seeds it whole.
+    std::optional<Bytes> seeds(std::uint32_t id, const i2p::TorrentHash& infoHash) const;
+    i2p::TorrentStore storeOf(std::uint32_t id, const i2p::TorrentHash& infoHash) const;
+    void serve(std::uint32_t id, const std::shared_ptr<LocalCopy>& copy);
     void stopHost(std::uint32_t id);
     std::vector<std::uint32_t> hostIds() const;
     // A new control socket: the states the last one carried may not have reached the client.
@@ -96,6 +113,11 @@ private:
         std::set<i2p::TorrentHash> told;
         std::string sentDocument;
         std::string sentProgress;
+        std::map<i2p::TorrentHash, std::shared_ptr<LocalCopy>> copies;
+        std::vector<std::shared_ptr<LocalCopy>> served;
+        // Bytes ended copies moved, which the engine's counts do not hold.
+        std::map<i2p::TorrentHash, std::uint64_t> copiedUp;
+        std::map<i2p::TorrentHash, std::uint64_t> copiedDown;
     };
 
     void answer(const Frame& frame, const nlohmann::json& body);
@@ -103,13 +125,18 @@ private:
     std::shared_ptr<Host> hostOf(std::uint32_t id) const;
     std::size_t torrentCount() const;
     void pushHost(std::uint32_t id, const std::shared_ptr<Host>& host, const Presence& presence);
+    void handOver();
+    void end(std::shared_ptr<LocalCopy> copy);
 
     i2p::Router& router_;
     const std::weak_ptr<Session> session_;
     const SendFn send_;
     const std::shared_ptr<StorageExchange> exchange_;
+    const LocalSeedFn findSeed_;
     mutable std::mutex mutex_;
     std::map<std::uint32_t, std::shared_ptr<Host>> hosts_;
+    // Stopped copies, released once their thread is out.
+    std::vector<std::shared_ptr<LocalCopy>> ending_;
     // Counts control sockets, so states that went out on a closing one are sent again.
     std::uint64_t generation_ = 0;
 };
@@ -132,6 +159,7 @@ public:
 
 private:
     std::shared_ptr<SessionTorrents> find(const Session& session) const;
+    std::optional<LocalSeed> localSeed(const std::vector<std::string>& peers, const i2p::TorrentHash& infoHash) const;
     void open(const std::shared_ptr<SessionTorrents>& torrents, const Frame& frame);
     bool post(std::function<void()> work);
     void work();

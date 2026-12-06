@@ -979,6 +979,14 @@ file it asks the client for instead, at the torrent offset.
   `kStorageChunkBytes`, answered by `storage-done`. A request not answered within
   `kStorageDeadline` fails the piece it was for, and an answer that comes later is
   dropped. `torrents-stop` fails its host's unanswered requests at once.
+- A `torrent-add` whose `peers` name a host of this gateway, of any session,
+  that seeds the torrent whole is fetched inside the gateway, without the engine
+  and without I2P. The gateway sends the torrent's `torrent` with the fetch's
+  states first, then reads each piece from the seeding client, checks it against
+  its hash and writes it to the fetching client, in order from the first. The
+  states of both sides name the other host as a peer and count the bytes. Once
+  every piece is in, or once a piece cannot be read, written or fails its hash,
+  the engine takes the torrent on with the pieces written so far.
 - The client keeps a file being fetched to a place of its user's as
   `<name>.part` and renames it once the gateway says the torrent is whole; a
   file kept in its encrypted file store it writes in place. An encrypted torrent

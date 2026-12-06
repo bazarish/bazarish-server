@@ -29,6 +29,7 @@ add_library(bazarish_gateway_lib STATIC
     src/Conduit.cpp
     src/DestinationPool.cpp
     src/Gateway.cpp
+    src/LocalCopy.cpp
     src/Torrents.cpp
     src/Settings.cpp
     src/Sessions.cpp
@@ -52,6 +53,7 @@ bazarish_server_test(TestGatewayClient bazarish_gateway_lib)
 bazarish_server_test(TestLocalMeeting bazarish_gateway_lib)
 bazarish_server_test(TestGatewayTorrents bazarish_gateway_lib)
 bazarish_server_test(TestTorrentLimits bazarish_gateway_lib)
+bazarish_server_test(TestLocalTorrent bazarish_gateway_lib)
 bazarish_server_test(TestRestartedHolder bazarish_gateway_lib)
 bazarish_server_test(TestMediaLane bazarish_gateway_lib)
 bazarish_server_test(TestLostCredit bazarish_gateway_lib)

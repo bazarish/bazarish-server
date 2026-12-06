@@ -8,6 +8,7 @@
 #include <bazarish/I2p.hpp>
 #include <bazarish/I2pTorrents.hpp>
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -143,6 +144,7 @@ private:
     std::map<std::uint32_t, std::shared_ptr<Host>> hosts_;
     // Stopped copies, released once their thread is out.
     std::vector<std::shared_ptr<LocalCopy>> ending_;
+    std::chrono::steady_clock::time_point soughtAt_{};
     // Counts control sockets, so states that went out on a closing one are sent again.
     std::uint64_t generation_ = 0;
 };

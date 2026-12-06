@@ -990,7 +990,7 @@ file it asks the client for instead, at the torrent offset.
 - A fetch the engine runs moves inside the gateway the same way once a peer the
   client named in `torrent-add` or `torrent-connect`, or one the engine is
   connected to, is a host of this gateway that seeds the torrent whole. The gateway
-  looks at every `kTorrentStatesPeriod`. A seed whose copy failed is not taken
+  looks every 5 seconds. A seed whose copy failed is not taken
   again for that torrent.
 - The client keeps a file being fetched to a place of its user's as
   `<name>.part` and renames it once the gateway says the torrent is whole; a

@@ -31,8 +31,8 @@ constexpr std::size_t kFileBytes = 5 * kPieceBytes + 1234;
 // Far below what a fresh destination needs to be found in I2P at all.
 constexpr std::chrono::milliseconds kLocalLimit{20000};
 constexpr unsigned kSeed = 20261206;
-// Long enough for a push of states to have looked for seeds.
-constexpr std::chrono::milliseconds kQuietSpell{5000};
+// Longer than the gateway takes between two looks for seeds.
+constexpr std::chrono::milliseconds kQuietSpell{6000};
 constexpr std::size_t kSpoiledPiece = 2;
 // Unlike the zeros a part starts with.
 constexpr std::uint8_t kSpoiledByte = 0xa5;

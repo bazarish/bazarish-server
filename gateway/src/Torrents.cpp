@@ -18,6 +18,7 @@ namespace {
 constexpr char kHostLabel[] = "Gateway torrents";
 constexpr char kInfoOverJoined[] = "the torrent's info is longer than a gateway carries";
 constexpr std::size_t kListSeparatorBytes = 1;
+constexpr std::chrono::seconds kSeedSearchPeriod{5};
 
 template <typename List>
 void requireAtMost(const List& list, const std::size_t most, const char* what)
@@ -576,7 +577,10 @@ void SessionTorrents::onFrame(const Frame& frame)
 void SessionTorrents::pushStates(const Presence& presence)
 {
     handOver();
-    seekSeeds();
+    if (const auto now = std::chrono::steady_clock::now(); now - soughtAt_ >= kSeedSearchPeriod) {
+        soughtAt_ = now;
+        seekSeeds();
+    }
     if (!presence.connected) {
         return;
     }

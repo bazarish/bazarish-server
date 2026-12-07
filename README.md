@@ -187,3 +187,7 @@ panel host:    bazarish-setup join <gateway token>
 A panel that also runs a server links the gateway with its server-core when its
 settings are saved, so the gateway routes that server's users without I2P. Several facades and gateways are
 installed and joined the same way, each on its own host.
+
+## License
+
+GPL-3.0, see `LICENSE`. The `common` submodule is MIT.

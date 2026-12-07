@@ -1540,6 +1540,11 @@
             restart: true,
             hint: N_("Built in advance for online status")
         });
+        var torrentPool = fieldRow(pools, N_("Torrents"), data.torrentPool, {
+            type: "number", narrow: true, min: 0, max: data.poolMax,
+            restart: true,
+            hint: N_("Built in advance for file transfers")
+        });
 
         var routes = section(form, N_("Routes without I2P"));
         readOnlyRow(routes, N_("Server"),
@@ -1587,6 +1592,7 @@
                         streamPool: count(streamPool, N_("The stream pool"), 0, data.poolMax),
                         callPool: count(callPool, N_("The call pool"), 0, data.poolMax),
                         watchPool: count(watchPool, N_("The watch pool"), 0, data.poolMax),
+                        torrentPool: count(torrentPool, N_("The torrent pool"), 0, data.poolMax),
                         publicAddress: publicAddress.value.trim()
                     }
                 };

@@ -33,7 +33,7 @@ constexpr std::string_view kTopKeys[] = {"listen", "basePath", "publicAddress", 
     "sessionTtlSeconds", "logLevel", "notFound", "serverName"};
 constexpr std::string_view kEndpointKeys[] = {"host", "port"};
 constexpr std::string_view kI2pKeys[] = {"privacy", "logLevel"};
-constexpr std::string_view kPoolKeys[] = {"stream", "call", "watch"};
+constexpr std::string_view kPoolKeys[] = {"stream", "call", "watch", "torrent"};
 constexpr std::string_view kDecoyKeys[] = {"page", "resource"};
 constexpr std::string_view kMixtureKeys[] = {"maxBytes", "parts"};
 constexpr std::string_view kPartKeys[] = {"weight", "medianBytes", "sigma"};
@@ -248,6 +248,7 @@ Settings Settings::from(const ConfigView& config)
     settings.streamPool = poolDepth(config, "pools.stream", kDefaultStreamPool);
     settings.callPool = poolDepth(config, "pools.call", kDefaultCallPool);
     settings.watchPool = poolDepth(config, "pools.watch", kDefaultWatchPool);
+    settings.torrentPool = poolDepth(config, "pools.torrent", kDefaultTorrentPool);
 
     settings.sessionTtlSeconds
         = config.number("sessionTtlSeconds", kSessionTtl.count());

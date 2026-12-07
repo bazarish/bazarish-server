@@ -70,11 +70,13 @@ to travel. Everything the client does operate is minted for a single use and
 discarded with it: the facade link, a lookup, an outbound lease, a file
 transfer and the media destination of a call.
 
-A torrent's destination is made by the client for that torrent alone. Its keys
-travel because the message that offers the file names that destination for as
-long as the file is seeded, which outlives a session; a destination the gateway
-minted would end with it. With them the operator can run that destination and
-serve what the torrent serves, which is the ciphertext the client gave it.
+A torrent's destination serves that torrent alone. The gateway mints it, from
+the destinations it opens ahead, and hands its keys to the client; a torrent the
+client opens again after a restart sends them back. The keys travel because the
+message that offers the file names that destination for as long as the file is
+seeded, which outlives a session. With them the operator can run that
+destination and serve what the torrent serves, which is the ciphertext the client
+gave it.
 
 Presence is the other exception, and it travels because presence cannot work without
 it: a lease set readable only by named contacts is read by the router that looks
@@ -554,7 +556,7 @@ endpoint's identifier is the `ref` of its `endpoint-create`.
 | 0x26 | `stream-reset` | both | stream | `{"code": "..."}`, and from the gateway `"message"` with the cause |
 | 0x30 | `raw-send` | client | endpoint | u16 BE host length, host, payload |
 | 0x31 | `raw-recv` | gateway | endpoint | payload |
-| 0x40 | `torrents-open` | client | host | `{"keys": "<i2p base64>", "dht": false, "trackers": ["<url>"]}`, answered `ok` with `{"host": "<b32>.b32.i2p", "dhtPort": n}`, `dhtPort` only with a DHT |
+| 0x40 | `torrents-open` | client | host | `{"keys": "<i2p base64>", "dht": false, "trackers": ["<url>"]}`, answered `ok` with `{"host": "<b32>.b32.i2p", "dhtPort": n, "keys": "<i2p base64>"}`, `dhtPort` only with a DHT; `keys` optional: without them the gateway picks the destination, one opened ahead when the DHT is on and the trackers are the public four, and the answer carries its keys |
 | 0x41 | `torrents-stop` | client | request | `{"host": n}` |
 | 0x42 | `torrent-add` | client | request | `{"host": n, "infohash": "<hex>", "torrent": "<base64>", "name": "...", "peers": ["<b32>"], "sequential": false, "whole": true, "have": "<base64>"}`, `torrent` absent for a torrent named by its hash, `have` optional |
 | 0x43 | `torrent-connect` | client | request | `{"host": n, "infohash": "<hex>", "peers": ["<b32>"]}` |

@@ -34,9 +34,11 @@ constexpr int kWaitSeconds = 20;
 constexpr std::size_t kStreamPool = 1;
 constexpr std::size_t kCallPool = 0;
 constexpr std::size_t kWatchPool = 1;
+constexpr std::size_t kTorrentPool = 1;
 constexpr int kWantedStreamPool = 3;
 constexpr int kWantedCallPool = 2;
 constexpr int kWantedWatchPool = 4;
+constexpr int kWantedTorrentPool = 3;
 constexpr const char* kServerDest = "fkc4nkqn6k2bwrqsgbabnkyx4g5s2cp3nvnrdnkqxz4bzcbzrfaa.b32.i2p";
 
 int unusedPort()
@@ -112,7 +114,8 @@ try {
             {"basePath", kPath},
             {"state", (root / "state").string()},
             {"i2p", {{"privacy", "minimal"}}},
-            {"pools", {{"stream", kStreamPool}, {"call", kCallPool}, {"watch", kWatchPool}}},
+            {"pools", {{"stream", kStreamPool}, {"call", kCallPool}, {"watch", kWatchPool},
+                {"torrent", kTorrentPool}}},
         }.dump(2);
     }
     Settings settings = Settings::from(ConfigView(ConfigFile(configPath).read()));
@@ -154,7 +157,7 @@ try {
         settings, engine, OpsControl{configPath, [&restarts]() { ++restarts; }, logRing});
     const int port = gateway.start();
     CHECK(port > 0);
-    CHECK(gateway.pooled() == kStreamPool + kCallPool + kWatchPool);
+    CHECK(gateway.pooled() == kStreamPool + kCallPool + kWatchPool + kTorrentPool);
 
     const std::string pin = tls::selfSigned(settings.stateDir).pin;
     const Identity stranger = Identity::generate();
@@ -171,12 +174,14 @@ try {
     CHECK(before.at("streamPool") == kStreamPool);
     CHECK(before.at("callPool") == kCallPool);
     CHECK(before.at("watchPool") == kWatchPool);
+    CHECK(before.at("torrentPool") == kTorrentPool);
     CHECK(before.at("direct").empty());
     CHECK(before.at("logLevel") == "info");
     CHECK(before.at("i2pLogLevel") == "none");
 
     for (const nlohmann::json& wrong : {nlohmann::json{{"streamPool", kMaxPoolDepth + 1}},
              nlohmann::json{{"callPool", -1}}, nlohmann::json{{"watchPool", -1}},
+             nlohmann::json{{"torrentPool", kMaxPoolDepth + 1}},
              nlohmann::json{{"i2pPrivacy", "short"}}, nlohmann::json{{"logLevel", "loud"}},
              nlohmann::json{{"i2pLogLevel", "warning"}},
              nlohmann::json{{"i2pPrivacy", "max"},
@@ -197,6 +202,7 @@ try {
         {"streamPool", kWantedStreamPool},
         {"callPool", kWantedCallPool},
         {"watchPool", kWantedWatchPool},
+        {"torrentPool", kWantedTorrentPool},
         {"publicAddress", "https://gate.example"},
         {"direct",
             {{{"dest", kServerDest}, {"host", "127.0.0.1"}, {"port", listenerPort},
@@ -221,10 +227,11 @@ try {
     CHECK(written.streamPool == static_cast<std::size_t>(kWantedStreamPool));
     CHECK(written.callPool == static_cast<std::size_t>(kWantedCallPool));
     CHECK(written.watchPool == static_cast<std::size_t>(kWantedWatchPool));
+    CHECK(written.torrentPool == static_cast<std::size_t>(kWantedTorrentPool));
     CHECK(written.direct.size() == 1);
     CHECK(written.direct.front().dest == kServerDest);
     CHECK(written.basePath == kPath);
-    CHECK(gateway.pooled() == kStreamPool + kCallPool + kWatchPool);
+    CHECK(gateway.pooled() == kStreamPool + kCallPool + kWatchPool + kTorrentPool);
     CHECK(written.logLevel == log::Level::eInfo);
     CHECK(log::level() == log::Level::eWarn);
 

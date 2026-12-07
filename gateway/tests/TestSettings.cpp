@@ -52,7 +52,7 @@ const char* kWhole = R"({
     "sessionTtlSeconds": 120,
     "i2p": { "privacy": "max", "logLevel": "warn" },
     "logLevel": "debug",
-    "pools": { "stream": 0, "call": 7, "watch": 3 },
+    "pools": { "stream": 0, "call": 7, "watch": 3, "torrent": 5 },
     "operators": ["sr4mtrnzkspfagb6"],
     "opsListen": { "host": "127.0.0.1", "port": 8439 },
     "opsClients": ["4e7d4e99"],
@@ -81,6 +81,7 @@ try {
     CHECK(whole.streamPool == 0);
     CHECK(whole.callPool == 7);
     CHECK(whole.watchPool == 3);
+    CHECK(whole.torrentPool == 5);
     CHECK(whole.logLevel == log::Level::eDebug);
     CHECK(whole.i2pLogLevel == i2p::I2pLogLevel::eWarn);
     CHECK(whole.operators.size() == 1);
@@ -131,6 +132,7 @@ try {
     CHECK(bare.streamPool == kDefaultStreamPool);
     CHECK(bare.callPool == kDefaultCallPool);
     CHECK(bare.watchPool == kDefaultWatchPool);
+    CHECK(bare.torrentPool == kDefaultTorrentPool);
     CHECK(bare.notFoundBody.find("404 Not Found") != std::string::npos);
 
     CHECK_THROWS(Settings::from(document(R"({"state": "/tmp/s"})")));
@@ -182,6 +184,9 @@ try {
     })")));
     CHECK_THROWS(Settings::from(document(R"({
         "basePath": "/s", "state": "/t", "pools": { "watch": 17 }
+    })")));
+    CHECK_THROWS(Settings::from(document(R"({
+        "basePath": "/s", "state": "/t", "pools": { "torrent": 17 }
     })")));
 
     const Settings routed = Settings::from(document(R"({

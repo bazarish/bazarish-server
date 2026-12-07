@@ -21,6 +21,7 @@ namespace bazarish::gateway {
 inline constexpr std::size_t kDefaultStreamPool = 4;
 inline constexpr std::size_t kDefaultCallPool = 2;
 inline constexpr std::size_t kDefaultWatchPool = 2;
+inline constexpr std::size_t kDefaultTorrentPool = 2;
 inline constexpr std::size_t kMaxPoolDepth = 16;
 
 // Starting values from SURGE (Barford and Crovella, 1998), not fitted to a capture.
@@ -58,6 +59,7 @@ struct Settings {
     std::size_t streamPool = kDefaultStreamPool;
     std::size_t callPool = kDefaultCallPool;
     std::size_t watchPool = kDefaultWatchPool;
+    std::size_t torrentPool = kDefaultTorrentPool;
     log::Level logLevel = log::Level::eInfo;
     i2p::I2pLogLevel i2pLogLevel = i2p::I2pLogLevel::eNone;
 

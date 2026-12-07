@@ -409,35 +409,34 @@ void SessionTorrents::rejoined()
     }
 }
 
-void SessionTorrents::open(const Frame& frame, const i2p::Keys& keys, const std::string& address)
+void SessionTorrents::requireRoom(const Frame& frame) const
 {
-    {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        if (hosts_.count(frame.ref) > 0 || exchange_->cancelled(frame.ref)) {
-            throw ProtocolError(Fault::eBadFrame, "that identifier is already a torrent host");
-        }
-        if (hosts_.size() >= kMaxTorrentHostsPerSession) {
-            throw ProtocolError(Fault::eRefused, "this session runs as many torrent hosts as it may");
-        }
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (hosts_.count(frame.ref) > 0 || exchange_->cancelled(frame.ref)) {
+        throw ProtocolError(Fault::eBadFrame, "that identifier is already a torrent host");
     }
-    const nlohmann::json body = bodyJson(frame);
-    i2p::TorrentHostConfig config;
-    config.label = kHostLabel;
-    config.dht = body.value("dht", false);
-    config.trackers = body.value("trackers", std::vector<std::string>());
-    requireAtMost(config.trackers, kMaxTorrentTrackers, "trackers");
+    if (hosts_.size() >= kMaxTorrentHostsPerSession) {
+        throw ProtocolError(Fault::eRefused, "this session runs as many torrent hosts as it may");
+    }
+}
+
+void SessionTorrents::open(const Frame& frame, const i2p::OpenedTorrents& opened, const bool picked)
+{
     const std::shared_ptr<Host> host = std::make_shared<Host>();
-    host->address = address;
-    host->host = router_.openTorrents(config, keys);
-    nlohmann::json opened = {{"host", host->host->host()}};
+    host->address = i2p::routingHost(opened.keys.publicBase64(), false);
+    host->host = opened.host;
+    nlohmann::json said = {{"host", host->host->host()}};
+    if (picked) {
+        said["keys"] = toBase64(opened.keys.blob());
+    }
     if (const std::optional<i2p::DhtNode> node = host->host->dhtNode()) {
-        opened["dhtPort"] = node->port;
+        said["dhtPort"] = node->port;
     }
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         hosts_[frame.ref] = host;
     }
-    answer(frame, opened);
+    answer(frame, said);
 }
 
 void SessionTorrents::stopHost(const std::uint32_t id)
@@ -808,7 +807,18 @@ bool Torrents::onFrame(const std::shared_ptr<Session>& session, const Frame& fra
 void Torrents::open(const std::shared_ptr<SessionTorrents>& torrents, const Frame& frame)
 {
     try {
-        const i2p::Keys keys = i2p::Keys::fromBlob(fromBase64(bodyJson(frame).at("keys").get<std::string>()));
+        torrents->requireRoom(frame);
+        const nlohmann::json body = bodyJson(frame);
+        i2p::TorrentHostConfig config;
+        config.label = kHostLabel;
+        config.dht = body.value("dht", false);
+        config.trackers = body.value("trackers", std::vector<std::string>());
+        requireAtMost(config.trackers, kMaxTorrentTrackers, "trackers");
+        if (!body.contains("keys")) {
+            torrents->open(frame, pickedHost(config), true);
+            return;
+        }
+        const i2p::Keys keys = i2p::Keys::fromBlob(fromBase64(body.at("keys").get<std::string>()));
         const std::string address = i2p::routingHost(keys.publicBase64(), false);
         if (torrents->hostAt(address).has_value()) {
             throw ProtocolError(Fault::eRefused, "that destination already runs torrents on this session");
@@ -833,12 +843,35 @@ void Torrents::open(const std::shared_ptr<SessionTorrents>& torrents, const Fram
             }
             other->stopHost(*id);
         }
-        torrents->open(frame, keys, address);
+        torrents->open(frame, i2p::OpenedTorrents{keys, router_.openTorrents(config, keys)}, false);
     } catch (const ProtocolError& error) {
         torrents->refuse(frame, error.fault(), error.what());
     } catch (const std::exception& error) {
         torrents->refuse(frame, Fault::eRefused, error.what());
     }
+}
+
+i2p::OpenedTorrents Torrents::pickedHost(const i2p::TorrentHostConfig& config)
+{
+    std::shared_ptr<i2p::TorrentPool> pool;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        pool = warm_;
+    }
+    return pool != nullptr && pool->fits(config) ? pool->take() : router_.openTorrents(config);
+}
+
+void Torrents::keepWarm(const std::size_t depth)
+{
+    auto pool = std::make_shared<i2p::TorrentPool>(router_, i2p::publicTorrentShape(kHostLabel), depth);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    warm_ = std::move(pool);
+}
+
+std::size_t Torrents::warmHeld() const
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return warm_ != nullptr ? warm_->held() : 0;
 }
 
 std::optional<LocalSeed> Torrents::localSeed(
@@ -916,6 +949,14 @@ void Torrents::stop()
     }
     queue.clear();
     sessions.clear();
+    std::shared_ptr<i2p::TorrentPool> warm;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        warm.swap(warm_);
+    }
+    if (warm != nullptr) {
+        warm->stop();
+    }
 }
 
 bool Torrents::post(std::function<void()> work)

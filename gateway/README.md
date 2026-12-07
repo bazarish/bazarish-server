@@ -45,7 +45,7 @@ section, stops it at start with an error that names the key.
 | `decoy.page`, `decoy.resource` | The length of a decoy answer, for a page and for a resource (asked with `?fast=true`): `maxBytes` and a list of `parts`, each a log-normal of `weight`, `medianBytes` and `sigma`. Every median lies between 1 and `maxBytes`. Unset: a page of median 30 KiB and sigma 1.0, a resource of median 15 KiB and sigma 1.5, both at most 1 MiB |
 | `sessionTtlSeconds` | How long a session outlives its last socket |
 | `i2p.privacy` | How long the tunnels of every client's destinations are: one setting for everyone, since a client on a gateway sets none. `minimal` unless given. Each destination keeps three tunnels each way, the client's own count, and that is not a setting; call media is always one hop and six tunnels each way, its path picked by measured round trip |
-| `pools.stream`, `pools.call`, `pools.watch` | How many destinations are kept built ahead of asking: unpublished stream destinations with the tunnels above, call-media destinations, and published datagram destinations for watching presence. 4, 2 and 2 unless given, at most 16; 0 builds every one on demand |
+| `pools.stream`, `pools.call`, `pools.watch`, `pools.torrent` | How many destinations are kept built ahead of asking: unpublished stream destinations with the tunnels above, call-media destinations, published datagram destinations for watching presence, and torrent destinations for file transfers. 4, 2, 2 and 2 unless given, at most 16; 0 builds every one on demand |
 | `server` | The server-core this gateway is linked to: the `host` and `port` of its `gatewayListen` and the `pin` it presents. Every destination it serves is then reached without I2P. Written by the admin panel; left out, there is no link |
 | `direct` | The facades reached without I2P: `dest`, the `host` and `port` of the facade's `directListen`, and the `pin` it presents. Written by the admin panel |
 | `opsListen` | A TLS socket for the admin panel, answering only the keys in `opsClients`: health, settings and restart. Left out, there is no such socket, and the file is edited by hand |
@@ -132,8 +132,8 @@ The same socket, with the same signature, carries `GET`/`PUT /settings` and
 (`logLevel`: `error`, `warn`, `info` or `debug`, `info` when the file names
 none), libi2pd's lines in that log (`i2pLogLevel`, written as `i2p.logLevel`:
 `none`, `error`, `warn`, `info` or `debug`, `none` when the file names none),
-the tunnels (`i2pPrivacy`), the three pools (`streamPool`, `callPool`,
-`watchPool`), the `server` link and the `direct` routes; it never shows the
+the tunnels (`i2pPrivacy`), the four pools (`streamPool`, `callPool`,
+`watchPool`, `torrentPool`), the `server` link and the `direct` routes; it never shows the
 path. The two log levels, the link and the routes apply at once; the tunnels and the
 pools at the next start, since the pools are built then. `POST /restart` exits
 with code 90, which a unit with `Restart=on-failure` brings back.

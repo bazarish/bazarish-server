@@ -65,6 +65,7 @@ nlohmann::json editable(const Settings& written, const std::string& fingerprint)
         {"streamPool", written.streamPool},
         {"callPool", written.callPool},
         {"watchPool", written.watchPool},
+        {"torrentPool", written.torrentPool},
         {"poolMax", kMaxPoolDepth},
         {"direct", direct},
         {"server", written.server.has_value()
@@ -283,7 +284,7 @@ http::Response Gateway::settingsChanged(const http::Request& request)
             i2pLogLevel = i2p::i2pLogLevelFromString(named);
             writes.push_back({{"i2p", "logLevel"}, named});
         }
-        for (const char* const pool : {"stream", "call", "watch"}) {
+        for (const char* const pool : {"stream", "call", "watch", "torrent"}) {
             const std::string key = std::string(pool) + "Pool";
             if (!body.contains(key)) {
                 continue;
@@ -408,6 +409,7 @@ int Gateway::start()
         router_, shapeOf(true, true, true), settings_.callPool);
     watchPool_ = std::make_unique<DestinationPool>(router_, shapeOf(true, true, false),
         settings_.watchPool, DestinationPool::Use::eWatching);
+    torrents_.keepWarm(settings_.torrentPool);
     bindOps();
     const int bound = server_.start();
     bazarish::log::info("its fingerprint, which a link carries: {}", identity_.fingerprint());
@@ -498,7 +500,7 @@ int Gateway::port() const
 std::size_t Gateway::pooled() const
 {
     return (streamPool_ ? streamPool_->held() : 0) + (callPool_ ? callPool_->held() : 0)
-        + (watchPool_ ? watchPool_->held() : 0);
+        + (watchPool_ ? watchPool_->held() : 0) + torrents_.warmHeld();
 }
 
 i2p::EndpointConfig Gateway::shapeOf(const bool raw, const bool published, const bool realtime) const

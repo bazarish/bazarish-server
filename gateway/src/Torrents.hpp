@@ -6,6 +6,7 @@
 
 #include <bazarish/GatewayProtocol.hpp>
 #include <bazarish/I2p.hpp>
+#include <bazarish/I2pTorrentPool.hpp>
 #include <bazarish/I2pTorrents.hpp>
 
 #include <chrono>
@@ -91,7 +92,9 @@ public:
 
     std::shared_ptr<Session> session() const { return session_.lock(); }
     void onFrame(const Frame& frame);
-    void open(const Frame& frame, const i2p::Keys& keys, const std::string& address);
+    void requireRoom(const Frame& frame) const;
+    // picked: the gateway chose the keys, and the answer carries them.
+    void open(const Frame& frame, const i2p::OpenedTorrents& opened, bool picked);
     void refuse(const Frame& frame, Fault fault, const std::string& why);
     void answered(const Frame& frame) { exchange_->answered(frame); }
     std::optional<std::uint32_t> hostAt(const std::string& address) const;
@@ -158,6 +161,9 @@ public:
     Torrents& operator=(const Torrents&) = delete;
 
     static bool handles(FrameType type);
+    // Hosts opened ahead for a client that leaves the keys to the gateway; called once the router runs.
+    void keepWarm(std::size_t depth);
+    std::size_t warmHeld() const;
     // False when the frame was not taken: its session retired or the torrents stopped.
     bool onFrame(const std::shared_ptr<Session>& session, const Frame& frame, SendFn send);
     std::vector<std::uint32_t> hostIds(const Session& session) const;
@@ -169,6 +175,8 @@ private:
     std::shared_ptr<SessionTorrents> find(const Session& session) const;
     std::optional<LocalSeed> localSeed(const std::vector<std::string>& peers, const i2p::TorrentHash& infoHash) const;
     void open(const std::shared_ptr<SessionTorrents>& torrents, const Frame& frame);
+    // Under keys the gateway picks: a warm host when one fits.
+    i2p::OpenedTorrents pickedHost(const i2p::TorrentHostConfig& config);
     bool post(std::function<void()> work);
     void work();
     void pushLoop();
@@ -176,6 +184,7 @@ private:
     i2p::Router& router_;
     const PresenceFn presence_;
     mutable std::mutex mutex_;
+    std::shared_ptr<i2p::TorrentPool> warm_;
     std::map<std::uint64_t, std::shared_ptr<SessionTorrents>> sessions_;
     std::condition_variable woken_;
     std::deque<std::function<void()>> queue_;

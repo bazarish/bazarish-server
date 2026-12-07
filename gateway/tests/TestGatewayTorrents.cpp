@@ -5,6 +5,7 @@
 #include "TestUtil.hpp"
 
 #include <bazarish/I2p.hpp>
+#include <bazarish/I2pTorrentPool.hpp>
 #include <bazarish/I2pTorrents.hpp>
 
 #include <openssl/evp.h>
@@ -36,6 +37,8 @@ constexpr std::size_t kFileBytes = 5 * kPieceBytes + 1234;
 constexpr std::chrono::milliseconds kReadyLimit{300000};
 constexpr std::chrono::milliseconds kTransferLimit{300000};
 constexpr unsigned kSeed = 20261202;
+constexpr char kGatewayTorrentsLabel[] = "Gateway torrents";
+constexpr char kOwnTracker[] = "http://tracker.example.i2p/a";
 constexpr std::chrono::seconds kRedial{15};
 constexpr std::chrono::seconds kPoll{1};
 // Pieces a fetch already holds in its part before it is added.
@@ -183,6 +186,32 @@ try {
     const std::shared_ptr<i2p::TorrentHost> his = hostOn(engine);
     CHECK(hers->host().find(".b32.i2p") != std::string::npos);
     CHECK(testutil::waitFor([&]() { return hers->ready() && his->ready(); }, kReadyLimit));
+
+    {
+        const auto warmHosts = [&engine, &hers]() {
+            std::set<std::string> hosts;
+            for (const i2p::LocalDestination& held : engine.localDestinations()) {
+                if (held.label == kGatewayTorrentsLabel && !held.closing && held.host != hers->host()) {
+                    hosts.insert(held.host);
+                }
+            }
+            return hosts;
+        };
+        const std::set<std::string> warm = warmHosts();
+        CHECK(warm.size() == kDefaultTorrentPool);
+        const i2p::OpenedTorrents picked = alice.openTorrents(i2p::publicTorrentShape("Fetched file"));
+        CHECK(warm.count(picked.host->host()) == 1);
+        CHECK(picked.host->host() == i2p::routingHost(picked.keys.publicBase64(), false));
+        CHECK(gateway.pooled() == settings.streamPool + settings.callPool + settings.watchPool + kDefaultTorrentPool);
+        i2p::TorrentHostConfig own = i2p::publicTorrentShape("Fetched file");
+        own.trackers.emplace_back(kOwnTracker);
+        const i2p::OpenedTorrents unpooled = alice.openTorrents(own);
+        CHECK(warm.count(unpooled.host->host()) == 0);
+        CHECK(unpooled.host->host() == i2p::routingHost(unpooled.keys.publicBase64(), false));
+        picked.host->stop();
+        unpooled.host->stop();
+        std::printf("TestGatewayTorrents: a client that leaves the keys to the gateway gets a host opened ahead\n");
+    }
 
     {
         const Bytes plain = randomBytes(kFileBytes, random);

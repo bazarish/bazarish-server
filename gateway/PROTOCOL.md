@@ -67,8 +67,8 @@ invariant the protocol keeps is narrow and exact:
 The client's durable key material is the account identity and the master of its
 serving destination. Neither is ever operated locally, so neither has any reason
 to travel. Everything the client does operate is minted for a single use and
-discarded with it: the facade link, a lookup, an outbound lease, a file
-transfer and the media destination of a call.
+discarded with it: the facade link, a lookup, an outbound lease, a device
+pairing and the media destination of a call.
 
 A torrent's destination serves that torrent alone. The gateway mints it, from
 the destinations it opens ahead, and hands its keys to the client; a torrent the
@@ -306,22 +306,18 @@ written for is a phone's.
 ## Sockets
 
 A session has one **main** socket and a socket of its own for every heavy flow:
-each call's media, and each file being sent or received. A client in a call
-while two files move holds four.
+each call's media and each device pairing. A client in a call holds two.
+Torrents ride the main socket: their `storage-*` frames are control frames.
 
 | Socket | Carries |
 |---|---|
 | main | The handshake, every control frame, and the data of any stream that has no socket of its own |
-| a flow socket | One destination's traffic: a realtime endpoint's datagrams, or every stream on a destination raised for a single transfer |
+| a flow socket | One destination's traffic: a `raw` endpoint's datagrams, or every stream on a destination raised for a device pairing |
 
 A WebSocket message cannot be interleaved with another, and the delay is anyway
-not the message but the queue behind it: the file sender keeps 128 KiB
-outstanding, which is a fifth of a second on a mobile uplink and a full second
-on a poor one. A socket of its own gives a flow its
+not the message but the queue behind it. A socket of its own gives a flow its
 own queue, its own kernel buffer and its own losses, so a call waits for its own
-packets, a file waits for its own, and neither waits for the other. Two files do
-not share a window either: the link splits between two TCP flows the way the
-network means it to.
+packets and not for anything else the session moves.
 
 ### Attaching
 
@@ -385,7 +381,7 @@ was supposed to matter.
 ### What this costs
 
 Every flow socket is a TLS handshake before its first byte, so the gateway
-offers session tickets and the client reuses them; without that a file transfer
+offers session tickets and the client reuses them; without that a call
 pays a full handshake to start. And a fresh connection starts in slow start,
 which for a transfer over I2P is hidden behind the tunnels but for one
 short-circuited inside the gateway is the first thing the sender feels.
@@ -414,8 +410,8 @@ What is done about it depends on whether the user is at the device.
 ### Activity
 
 The client is **active** while its window is in front, the screen is on and the
-user's last input is newer than `kInputIdleAfter`, and while a call or a file
-transfer runs. Otherwise it is **idle**. A window coming to the front is not
+user's last input is newer than `kInputIdleAfter`, and while a call or a device
+pairing runs. Otherwise it is **idle**. A window coming to the front is not
 input: activity starts with the first key, click or touch.
 
 ### Active: a page and what it embeds
@@ -443,7 +439,7 @@ Between bursts comes a **read pause** from a Pareto distribution (`kReadAlpha`
 from `kReadMin`, at most `kReadMax`). Real traffic during a read pause takes the
 place of the next burst: no decoy is added on top of it, and the next read pause
 starts once the real traffic has been quiet for `kInBurstGapMax`. During a call
-or a file transfer there are no decoys at all. At the start of a burst the
+or a device pairing there are no decoys at all. At the start of a burst the
 client replaces its control socket, unless something waits on it.
 
 Going idle sends nothing: the read pause already drawn runs out and no burst
@@ -689,7 +685,7 @@ and it is the only form the client asks for.
 
 | `kind` | What it is | Who uses it |
 |---|---|---|
-| `stream` | TCP-like streams, dialled and accepted | The facade link, a lookup, an outbound lease, both ends of a file transfer |
+| `stream` | TCP-like streams, dialled and accepted | The facade link, a lookup, an outbound lease, both ends of a device pairing |
 | `raw` | Raw, non-repliable datagrams, no per-packet sender identity | A call's media, and presence |
 
 On the client's side of the seam this is `EndpointConfig::traffic`, said by
@@ -699,10 +695,10 @@ lane a destination belongs on, which is a different question from what rides it.
 `endpoint-create` deliberately does **not** carry a label or an owner. Those
 name what a destination is for and whose it is; they exist for a status view on
 the client's own screen, the gateway has no use for them, and a gateway that is
-told which destination carries a call and which carries a file learns something
+told which destination carries a call and which carries a pairing learns something
 it was not given. `realtime` does travel, because it selects the lane the
 gateway pins the destination to, which is the difference between a call that
-stutters behind a file transfer and one that does not.
+stutters behind a torrent and one that does not.
 
 ### The tunnels are the gateway's
 
@@ -731,11 +727,13 @@ recipient has published a newer lease set (`docs-main/api/Federation.md`).
 ### Warm pools
 
 Because the tunnels are the same for everyone, a destination built ahead of time
-fits whoever asks next. The gateway keeps three pools of them, built at start and
+fits whoever asks next. The gateway keeps four pools of them, built at start and
 refilled the moment one is taken: one of unpublished `stream` destinations on
-its own settings - the shape of the facade link, a lookup, an outbound lease and
-a download - one of published, realtime `raw` destinations for call media, and
-one of published `raw` destinations on its own settings for watching presence.
+its own settings - the shape of the facade link, a lookup and an outbound
+lease - one of published, realtime `raw` destinations for call media, one of
+published `raw` destinations on its own settings for watching presence, and one
+of torrent hosts on the public trackers and the DHT, taken by a `torrents-open`
+without keys.
 A watching request is the one that brings a `readerKey`; the destination taken
 for it is given that key as it is handed out, which libi2pd takes from a running
 destination only with this project's patch (`i2pd-patches/0004`).
@@ -745,7 +743,7 @@ pooled destination goes to one session, once, and is stopped when that session
 is done with it, exactly like one built for the request: it was minted by the
 gateway either way, and nobody knew its address before it was handed out. The
 client therefore keeps no warm reserve of its own here (`capabilities.warmPool`).
-This gateway keeps four of the first and two of each of the others.
+This gateway keeps four of the first and two of each of the others by default.
 
 The gateway pushes `endpoint-status` whenever readiness, the tunnel counts, the
 held LeaseSets or `localRoute` change, and the client answers `ready()` and `waitReady()`
@@ -761,8 +759,8 @@ endpoint is finished with, and its identifier is not reused.
 ### A destination for one host
 
 An unpublished `stream` destination that will only ever dial one host names it
-in `target`: the outbound lease to one recipient, a card or alias lookup, a
-download and the facade link do. A target this gateway reaches without I2P - a
+in `target`: the outbound lease to one recipient, a card or alias lookup and
+the facade link do. A target this gateway reaches without I2P - a
 published destination of one of its sessions, a facade, or a destination
 server-core serves - gets no I2P destination at all. The gateway mints the keys,
 builds nothing, answers `ok` with the address those keys give, and the first
@@ -927,7 +925,7 @@ for an endpoint whose socket is not attached. The client keeps at most
 embedded path does. A raw datagram carries no sender identity,
 so `raw-recv` carries none either.
 
-Media has a socket to itself, so none of what a file transfer queues stands
+Media has a socket to itself, so none of what the main socket queues stands
 between a 20 ms Opus frame and the wire. What is left is what the lane cannot
 fix.
 
@@ -965,7 +963,9 @@ file it asks the client for instead, at the torrent offset.
 - `torrent-states` tells, for each host, whether its destination is ready, and for
   each torrent its hash, name, length, bytes left, the complete prefix, bytes and
   rates up and down, connections, each connected peer with the pieces it holds
-  (`peers`: `{"host", "pieces", "of"}`, `of` 0 before its bitfield), phase and
+  (`peers`: `{"host", "pieces", "of"}`, `of` 0 before its bitfield), the most
+  seeders and leechers any tracker counted (`swarmSeeders`, `swarmLeechers`),
+  phase (`info`, `checking`, `downloading`, `seeding`, `stopped` or `failed`) and
   error. A name that is not UTF-8 has U+FFFD for each byte that does not read. The
   gateway looks at each host every `kTorrentStatesPeriod` and sends its states when
   they changed; to an idle client, only when readiness, a phase, an error or the
@@ -1200,10 +1200,10 @@ Both sides agree, so there is nothing to refuse.
 | `kHandshakePadMin`, `kHandshakePadMax` | 64, 4096 | The random padding each message of the handshake carries, so the three have no fixed lengths |
 | `kMaxFrameBytes` | 16384 | A WebSocket message cannot be interleaved with another, so this is the longest anything can be held by one already going out. It matters most on the main socket, where a stream with no socket of its own shares with control |
 | `kMaxJoinedBytes` | 4194304 | The parts one side holds before their document's last frame: a torrent's info with tens of thousands of pieces or files |
-| `kMaxSocketsPerSession` | 16 | The main one, a call, and enough transfers that the link is the limit rather than the protocol |
+| `kMaxSocketsPerSession` | 16 | The main one, a call and a device pairing, with room to spare |
 | `kStreamWindowBytes` | 262144 | The in-flight allowance per stream per direction. It is also the retained buffer a reconnect replays from, and the most an unaccepted inbound stream can cost the gateway |
 | `kDialRetryDelay` | 2 s | How long the gateway waits before it watches the server link again after the watch dropped |
-| `kMaxDialDeadline` | 90 s | The longest dial a client makes, a file or a pairing. A dial is a thread at the gateway, so its life is bounded |
+| `kMaxDialDeadline` | 90 s | The longest dial a client makes, a pairing. A dial is a thread at the gateway, so its life is bounded |
 | `kMaxDialsPerSession` | 64 | Dials and lease set lookups one session has under way at once: each is a thread at the gateway |
 | `kMaxEndpointsPerSession` | 256 | Destinations one session holds: each is tunnels at the gateway |
 | `kMaxStreamsPerSession` | 1024 | Streams one session holds, dialled and accepted together |
@@ -1211,6 +1211,9 @@ Both sides agree, so there is nothing to refuse.
 | `kMaxTorrentsPerSession` | 256 | Torrents one session runs across its hosts: each keeps its info and pieces in the gateway's memory |
 | `kMaxTorrentPeers` | 64 | Peers one `torrent-add` or `torrent-connect` names: each is a connection the gateway tries |
 | `kMaxTorrentTrackers` | 32 | Trackers one `torrents-open` names: each is announced to |
+| `kTorrentStatesPeriod` | 2 s | How often the gateway looks at each torrent host's states |
+| `kStorageDeadline` | 30 s | How long a `storage-read` or `storage-write` waits for the client before the piece it was for fails |
+| `kStorageChunkBytes` | 16347 | `kMaxFrameBytes` less the frame header and the host id, info hash and offset a `storage-write` carries: the most one storage frame moves |
 | `kInboundQueue` | 8 | Unaccepted inbound streams per endpoint before the client resets the oldest |
 | `kDatagramQueue` | 64 | Received datagrams held per endpoint, at either end |
 | `kForegroundKeepaliveMin`, `kForegroundKeepaliveMax` | 30 s, 70 s | The range the silence before a ping is drawn in while the app is in front: a silently lost link shows within about a minute and a half |

@@ -9,6 +9,9 @@
     var kMinQuotaMiB = 1;
     var kMaxQuotaMiB = 1024 * 1024;
     var kSecondsPerMs = 1000;
+    var kSecondsPerMinute = 60;
+    var kSecondsPerHour = 3600;
+    var kSecondsPerDay = 86400;
     var kMinPort = 1;
     var kMaxPort = 65535;
     var kConsumerNameMax = 96;
@@ -1010,6 +1013,75 @@
         return block;
     }
 
+    function uptimeText(seconds) {
+        if (seconds >= kSecondsPerDay) {
+            return Math.floor(seconds / kSecondsPerDay) + "d "
+                + Math.floor((seconds % kSecondsPerDay) / kSecondsPerHour) + "h";
+        }
+        if (seconds >= kSecondsPerHour) {
+            return Math.floor(seconds / kSecondsPerHour) + "h "
+                + Math.floor((seconds % kSecondsPerHour) / kSecondsPerMinute) + "m";
+        }
+        return Math.floor(seconds / kSecondsPerMinute) + "m";
+    }
+
+    function networkText(state) {
+        if (!state) {
+            return "";
+        }
+        var text = state.status + (state.testing ? ", " + t("testing") : "");
+        return state.error ? text + ", " + state.error : text;
+    }
+
+    var kRouterServiceNames = {
+        sam: "SAM",
+        bob: "BOB",
+        i2cp: "I2CP",
+        httpproxy: N_("HTTP proxy"),
+        socksproxy: N_("SOCKS proxy")
+    };
+
+    function routerSection(form, target) {
+        var block = section(form, N_("I2P router"));
+        api("GET", "/api/service-router?" + serviceQuery(target)).then(function (router) {
+            readOnlyRow(block, N_("Ident"), router.ident);
+            readOnlyRow(block, N_("Version"), router.version);
+            readOnlyRow(block, N_("Uptime"), uptimeText(router.uptimeSeconds));
+            readOnlyRow(block, "IPv4", networkText(router.v4));
+            readOnlyRow(block, "IPv6", networkText(router.v6));
+            readOnlyRow(block, N_("Caps"), router.caps);
+            readOnlyRow(block, N_("Transit"), t(router.acceptsTransit ? N_("on") : N_("off")));
+            readOnlyRow(block, N_("Floodfill"), t(router.floodfill ? N_("on") : N_("off")));
+            router.addresses.forEach(function (address) {
+                var at = (address.host || "?") + ":" + address.port;
+                readOnlyRow(block, address.transport, address.published ? at : t("%1, not published", at));
+            });
+            var traffic = router.traffic;
+            readOnlyRow(block, N_("Traffic"), t("received %1, sent %2, transit %3",
+                humanBytes(traffic.receivedBytes), humanBytes(traffic.sentBytes),
+                humanBytes(traffic.transitBytes)));
+            readOnlyRow(block, N_("Per second"), t("received %1, sent %2, transit %3",
+                humanBytes(traffic.receivedRate), humanBytes(traffic.sentRate),
+                humanBytes(traffic.transitRate)));
+            readOnlyRow(block, N_("Tunnels"), t("inbound %1, outbound %2, transit %3, built %4%",
+                router.tunnels.inbound, router.tunnels.outbound, router.tunnels.transit,
+                router.tunnelSuccessPercent));
+            readOnlyRow(block, N_("NetDb"), t("routers %1, floodfills %2, lease sets %3",
+                router.netDb.routers, router.netDb.floodfills, router.netDb.leaseSets));
+            readOnlyRow(block, N_("Transport sessions"),
+                "NTCP2 " + router.sessions.ntcp2 + ", SSU2 " + router.sessions.ssu2);
+            router.services.forEach(function (service) {
+                readOnlyRow(block, kRouterServiceNames[service.name], t("%1:%2, sessions: %3",
+                    service.address, service.port, service.sessions.length));
+                service.sessions.forEach(function (session) {
+                    readOnlyRow(block, session.id, session.host);
+                });
+            });
+        }).catch(function (error) {
+            block.appendChild(notice(error.message, "is-error"));
+        });
+    }
+
     function portRead(input, what) {
         var port = Number(input.value);
         if (!Number.isInteger(port) || port < kMinPort || port > kMaxPort) {
@@ -1307,6 +1379,8 @@
         readOnlyRow(wiring, N_("State"), data.stateDirectory);
         readOnlyRow(wiring, N_("Version"), data.version);
 
+        routerSection(form, { kind: "server-core" });
+
         var footer = saveFooter(form,
             N_("Logging applies now, the rest after a restart"),
             function () {
@@ -1447,6 +1521,7 @@
         var facts = section(form, N_("About"));
         readOnlyRow(facts, N_("State"), data.stateDirectory);
         readOnlyRow(facts, N_("Version"), data.version);
+        routerSection(form, { service: name });
 
         var footer = saveFooter(form,
             N_("Logging applies now, the rest after a restart"),
@@ -1571,6 +1646,7 @@
         var facts = section(form, N_("About"));
         readOnlyRow(facts, N_("State"), data.stateDirectory);
         readOnlyRow(facts, N_("Version"), data.version);
+        routerSection(form, { service: name });
 
         function count(input, what, low, high) {
             var value = Number(input.value);

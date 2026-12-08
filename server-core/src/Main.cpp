@@ -200,6 +200,7 @@ int main(const int argc, const char** argv)
     httpOptions.reseedSample
         = [](const std::size_t count) { return bazarish::i2p::sampleRouterInfos(count); };
     httpOptions.diskUsage = [stateDir]() { return bazarish::health::treeBytes(stateDir); };
+    httpOptions.routerStatus = [&router]() { return router->status(); };
     httpOptions.assignDestination
         = [&perUserDests](const std::string& user) -> bazarish::server::DestinationAssignment {
         const bazarish::server::PerUserDestinations::Assignment assigned

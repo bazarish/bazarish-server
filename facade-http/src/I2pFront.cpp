@@ -63,7 +63,11 @@ void I2pFront::start()
     bazarish::i2p::RouterConfig routerConfig;
     routerConfig.dataDir = options_.stateDir / "i2p";
     routerConfig.role = bazarish::i2p::Role::eServer;
-    router_ = std::make_unique<bazarish::i2p::Router>(routerConfig);
+    {
+        auto router = std::make_unique<bazarish::i2p::Router>(routerConfig);
+        const std::lock_guard<std::mutex> lock(routerMutex_);
+        router_ = std::move(router);
+    }
 
     endpoint_ = router_->createEndpoint(
         bazarish::i2p::EndpointConfig{keys_, options_.privacy, options_.tunnelQuantity, true});
@@ -93,7 +97,17 @@ void I2pFront::stop()
     }
     (void)reapRelays(true);
     endpoint_.reset();
+    const std::lock_guard<std::mutex> lock(routerMutex_);
     router_.reset();
+}
+
+bazarish::i2p::RouterStatus I2pFront::routerStatus() const
+{
+    const std::lock_guard<std::mutex> lock(routerMutex_);
+    if (!router_) {
+        throw std::runtime_error("the I2P router is not running");
+    }
+    return router_->status();
 }
 
 std::size_t I2pFront::reapRelays(const bool all)

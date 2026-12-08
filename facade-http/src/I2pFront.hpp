@@ -32,6 +32,7 @@ public:
 
     void start();
     void stop();
+    bazarish::i2p::RouterStatus routerStatus() const;
 
 private:
     struct Relay {
@@ -47,6 +48,7 @@ private:
 
     const Options options_;
     const bazarish::i2p::Keys keys_;
+    mutable std::mutex routerMutex_;
     std::unique_ptr<bazarish::i2p::Router> router_;
     std::shared_ptr<bazarish::i2p::Endpoint> endpoint_;
     std::thread acceptThread_;

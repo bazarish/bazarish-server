@@ -133,6 +133,17 @@ std::string restartPathOf(const std::string& kind)
     return {};
 }
 
+std::string routerPathOf(const std::string& kind)
+{
+    if (kind == bazarish::admin::kServerCoreKind) {
+        return routes::kMessagingRouter;
+    }
+    if (kind == bazarish::admin::kFacadeKind || kind == bazarish::admin::kGatewayKind) {
+        return routes::kOpsRouter;
+    }
+    return {};
+}
+
 std::string logsPathOf(const std::string& kind)
 {
     if (kind == bazarish::admin::kServerCoreKind) {
@@ -676,7 +687,8 @@ void HttpApi::registerRoutes()
     }));
 
     const auto toService = [this](const http::Request& request, http::Response& response,
-                               const std::string& method, const bool restarting) {
+                               const std::string& method,
+                               std::string (*const pathOf)(const std::string&)) {
         const std::string name = request.query("service");
         const std::string kind = request.query("kind");
         std::optional<ServiceEntry> service;
@@ -696,10 +708,9 @@ void HttpApi::registerRoutes()
                     + " the panel can reach");
             return;
         }
-        const std::string path
-            = restarting ? restartPathOf(service->kind) : settingsPathOf(service->kind);
+        const std::string path = pathOf(service->kind);
         if (path.empty()) {
-            sendError(response, 400, "a " + service->kind + " has no settings of its own here");
+            sendError(response, 400, "a " + service->kind + " does not answer this here");
             return;
         }
         const JsonResult result
@@ -711,7 +722,7 @@ void HttpApi::registerRoutes()
             return;
         }
         const bool linksGateways = service->kind == kServerCoreKind || service->kind == kFacadeKind;
-        if (method != "PUT" || restarting || !result.ok || !linksGateways) {
+        if (method != "PUT" || !result.ok || !linksGateways) {
             sendJsonText(response, result.body, result.status);
             return;
         }
@@ -797,18 +808,24 @@ void HttpApi::registerRoutes()
     http_->get("/api/service-settings", api([toService](
                                             const http::Request& request,
                                             http::Response& response) {
-        toService(request, response, "GET", false);
+        toService(request, response, "GET", settingsPathOf);
+    }));
+
+    http_->get("/api/service-router", api([toService](
+                                          const http::Request& request,
+                                          http::Response& response) {
+        toService(request, response, "GET", routerPathOf);
     }));
 
     http_->put("/api/service-settings", api([toService](
                                             const http::Request& request,
                                             http::Response& response) {
-        toService(request, response, "PUT", false);
+        toService(request, response, "PUT", settingsPathOf);
     }));
 
     http_->post("/api/restart", api([toService](
                                     const http::Request& request, http::Response& response) {
-        toService(request, response, "POST", true);
+        toService(request, response, "POST", restartPathOf);
     }));
 
     http_->get("/api/panel", api([this](const http::Request&, http::Response& response) {

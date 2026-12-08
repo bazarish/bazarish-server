@@ -7,6 +7,7 @@
 #include <StateIdentity.hpp>
 
 #include <BuildVersion.hpp>
+#include <bazarish/RouterStatusJson.hpp>
 #include <bazarish/Auth.hpp>
 #include <bazarish/Clock.hpp>
 #include <bazarish/Crypto.hpp>
@@ -242,6 +243,15 @@ http::Response Gateway::health(const http::Request& request) const
         health::reportJson("gateway", kBuildVersion, startedAt_, nowSeconds(), extras.dump())};
 }
 
+http::Response Gateway::routerShown(const http::Request& request) const
+{
+    if (const std::optional<http::Response> refused = operatorRefusal(request);
+        refused.has_value()) {
+        return *refused;
+    }
+    return {200, "application/json", {}, i2p::routerStatusJson(router_.status()).dump()};
+}
+
 http::Response Gateway::settingsShown(const http::Request& request) const
 {
     if (const std::optional<http::Response> refused = operatorRefusal(request);
@@ -442,6 +452,7 @@ void Gateway::bindOps()
     ops_->put(routes::kOpsSettings,
         [this](const http::Request& request) { return settingsChanged(request); });
     ops_->post(routes::kOpsRestart, [this](const http::Request& request) { return restart(request); });
+    ops_->get(routes::kOpsRouter, [this](const http::Request& request) { return routerShown(request); });
     logFeed_ = std::make_unique<server::LogFeed>(*ops_, routes::kOpsLogs, control_.logRing,
         [this](const http::Request& request) { return operatorRefusal(request); });
     ops_->start();

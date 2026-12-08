@@ -10,6 +10,7 @@ inline constexpr char kMessagingLogs[] = "/v1/messaging/logs";
 inline constexpr char kMessagingNodeCard[] = "/v1/messaging/node-card";
 inline constexpr char kMessagingQuota[] = "/v1/messaging/quota";
 inline constexpr char kMessagingRestart[] = "/v1/messaging/restart";
+inline constexpr char kMessagingRouter[] = "/v1/messaging/router";
 inline constexpr char kMessagingSettings[] = "/v1/messaging/settings";
 inline constexpr char kMessagingStorage[] = "/v1/messaging/storage";
 
@@ -30,6 +31,7 @@ inline constexpr char kLoginExpect[] = "/v1/login/expect";
 // The facade's and the gateway's operator face.
 inline constexpr char kOpsLogs[] = "/logs";
 inline constexpr char kOpsRestart[] = "/restart";
+inline constexpr char kOpsRouter[] = "/router";
 inline constexpr char kOpsSettings[] = "/settings";
 
 }  // namespace bazarish::routes

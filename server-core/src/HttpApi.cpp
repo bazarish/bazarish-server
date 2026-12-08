@@ -8,6 +8,7 @@
 
 #include "EventGate.hpp"
 
+#include <bazarish/RouterStatusJson.hpp>
 #include <bazarish/Auth.hpp>
 #include <bazarish/Certificates.hpp>
 #include <bazarish/Clock.hpp>
@@ -311,6 +312,11 @@ void HttpApi::setupOpsRoutes()
         return bazarish::http::Response{200, "application/json", {},
             health::reportJson(
                 "server-core", options_.version, startedAt_, nowSeconds(), std::string())};
+    }));
+
+    ops_->get(routes::kMessagingRouter, operatorOnly([this](const bazarish::http::Request&) {
+        return bazarish::http::Response{200, "application/json", {},
+            i2p::routerStatusJson(options_.routerStatus()).dump()};
     }));
 
     ops_->get(routes::kMessagingAccount,

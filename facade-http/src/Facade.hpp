@@ -11,6 +11,7 @@
 
 #include <bazarish/Auth.hpp>
 #include <bazarish/HttpServer.hpp>
+#include <bazarish/I2p.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -36,6 +37,7 @@ struct FacadeOptions {
     std::string address;
     std::shared_ptr<FacadeSettings> settings;
     std::function<void()> requestRestart;
+    std::function<i2p::RouterStatus()> routerStatus;
     std::string stateDirectory;
     std::string version;
     std::vector<std::string> operatorFingerprints;

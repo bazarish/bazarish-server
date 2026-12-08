@@ -9,6 +9,7 @@
 
 #include "FacadeAddress.hpp"
 
+#include <bazarish/RouterStatusJson.hpp>
 #include <bazarish/Auth.hpp>
 #include <bazarish/Clock.hpp>
 #include <bazarish/ConfigFile.hpp>
@@ -239,6 +240,15 @@ void Facade::setupOpsRoutes()
         report["requestsLastDay"] = sample.lastDay;
         report["inFlight"] = sample.inFlight;
         return bazarish::http::Response{200, "application/json", {}, report.dump()};
+    }));
+
+    ops_->get(routes::kOpsRouter, operatorOnly([this](const bazarish::http::Request&) {
+        try {
+            return bazarish::http::Response{200, "application/json", {},
+                i2p::routerStatusJson(options_.routerStatus()).dump()};
+        } catch (const std::runtime_error& error) {
+            return refusal(503, error.what());
+        }
     }));
 
     ops_->get(routes::kOpsSettings, operatorOnly([this](const bazarish::http::Request&) {

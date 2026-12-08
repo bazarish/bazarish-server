@@ -9,6 +9,7 @@
 #include <bazarish/Clock.hpp>
 #include <bazarish/Devices.hpp>
 #include <bazarish/HttpServer.hpp>
+#include <bazarish/I2p.hpp>
 #include <LogFeed.hpp>
 #include <LogRing.hpp>
 #include <Restart.hpp>
@@ -58,6 +59,7 @@ struct HttpApiOptions {
 
     std::function<std::vector<Bytes>(std::size_t count)> reseedSample;
     std::function<std::uint64_t()> diskUsage;
+    std::function<i2p::RouterStatus()> routerStatus;
     std::shared_ptr<const Identity> identity;
     std::shared_ptr<Key> sealingKey;
     Bytes serverCardDer;

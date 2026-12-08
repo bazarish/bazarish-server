@@ -159,6 +159,15 @@ int main(const int argc, const char** argv)
         }
     };
 
+    bazarish::facade::I2pFront::Options frontOptions;
+    frontOptions.stateDir = stateDir;
+    frontOptions.localHost = listen.host == "0.0.0.0" ? std::string("127.0.0.1") : listen.host;
+    frontOptions.localPort = listen.port;
+    frontOptions.privacy = privacy;
+    frontOptions.tunnelQuantity = tunnelQuantity;
+    bazarish::facade::I2pFront i2pFront(frontOptions, address->keys);
+    options.routerStatus = [&i2pFront]() { return i2pFront.routerStatus(); };
+
     bazarish::facade::Facade facade(options);
 
     bazarish::RestartSwitch restart([&facade]() { facade.stop(); });
@@ -193,13 +202,6 @@ int main(const int argc, const char** argv)
         return 1;
     }
 
-    bazarish::facade::I2pFront::Options frontOptions;
-    frontOptions.stateDir = stateDir;
-    frontOptions.localHost = listen.host == "0.0.0.0" ? std::string("127.0.0.1") : listen.host;
-    frontOptions.localPort = listen.port;
-    frontOptions.privacy = privacy;
-    frontOptions.tunnelQuantity = tunnelQuantity;
-    bazarish::facade::I2pFront i2pFront(frontOptions, address->keys);
     bazarish::log::info("building the I2P destination for the facade API...");
     i2pFront.start();
     std::printf("i2p facade: %s\n", options.address.c_str());

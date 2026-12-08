@@ -69,6 +69,7 @@ private:
     std::optional<http::Response> operatorRefusal(const http::Request& request) const;
     http::Response health(const http::Request& request) const;
     http::Response settingsShown(const http::Request& request) const;
+    http::Response routerShown(const http::Request& request) const;
     http::Response settingsChanged(const http::Request& request);
     http::Response restart(const http::Request& request);
     void bindOps();

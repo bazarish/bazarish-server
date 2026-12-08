@@ -1,5 +1,5 @@
 {
-    "listen": { "host": "127.0.0.1", "port": 8431 },
+    "listen": { "host": "127.0.0.1", "port": 8440 },
 
     "basePath": "/CHANGE-ME-to-something-nobody-guesses",
     "publicAddress": "https://gateway.example",

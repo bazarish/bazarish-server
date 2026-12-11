@@ -80,7 +80,7 @@ int run(const std::string& command)
     return WEXITSTATUS(status);
 }
 
-void restart(const setup::Changed& changed)
+void restart(const setup::Layout& layout, const setup::Changed& changed)
 {
     for (const setup::Kind kind : changed) {
         const std::string unit = setup::unitOf(kind);
@@ -92,7 +92,7 @@ void restart(const setup::Changed& changed)
                 throw std::runtime_error(unit + " did not restart: journalctl -u " + unit);
             }
         } else if (fs::exists(kOpenRcRunning)) {
-            if (!fs::exists(kOpenRcBootLevel + unit)) {
+            if (!fs::exists(kOpenRcBootLevel + unit) || !setup::missing(layout, kind).empty()) {
                 continue;
             }
             if (run("rc-service " + unit + " restart") != 0) {
@@ -185,7 +185,7 @@ int dispatch(const std::vector<std::string>& args)
         if (!changed.empty()) {
             tellInstalled(kind);
         }
-        restart(changed);
+        restart(layout, changed);
         return 0;
     }
     if (command == "ready" && args.size() == 2) {
@@ -208,7 +208,7 @@ int dispatch(const std::vector<std::string>& args)
         return 0;
     }
     if (command == "join" && args.size() == 2) {
-        restart(setup::join(layout, setup::peerFromToken(args.at(1))));
+        restart(layout, setup::join(layout, setup::peerFromToken(args.at(1))));
         tellWaiting(layout);
         return 0;
     }
@@ -217,12 +217,12 @@ int dispatch(const std::vector<std::string>& args)
         return 0;
     }
     if (command == "listen" && args.size() == 3) {
-        restart(setup::listenOn(layout, kindArgument(args.at(1)), args.at(2)));
+        restart(layout, setup::listenOn(layout, kindArgument(args.at(1)), args.at(2)));
         return 0;
     }
     if (command == "gateway-link" && args.size() <= 2) {
         if (args.size() == 2) {
-            restart(setup::setGatewayAddress(layout, args.at(1)));
+            restart(layout, setup::setGatewayAddress(layout, args.at(1)));
         }
         std::printf("%s\n", setup::gatewayLink(layout).c_str());
         return 0;

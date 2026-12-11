@@ -1,0 +1,11 @@
+# Bazarish project (c) 2026
+FROM docker.io/library/alpine:3.25
+RUN apk add --no-cache \
+        build-base cmake samurai perl python3 tcl linux-headers git pkgconf wget tar unzip bash file \
+        boost1.89-dev boost1.89-static openssl-dev openssl-libs-static zlib-dev zlib-static \
+        mimalloc2-dev nfpm
+COPY deps.sh icu-filter.json /opt/bazarish-static/
+RUN sh /opt/bazarish-static/deps.sh icu
+RUN sh /opt/bazarish-static/deps.sh sqlcipher
+RUN sh /opt/bazarish-static/deps.sh opus
+RUN sh /opt/bazarish-static/deps.sh qrencode

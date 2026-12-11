@@ -1,0 +1,7 @@
+{
+    "strategy": "additive",
+    "featureFilters": {
+        "normalization": "include",
+        "confusables": "include"
+    }
+}

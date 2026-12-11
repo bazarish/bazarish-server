@@ -1,6 +1,7 @@
 #!/bin/bash
 # Bazarish project (c) 2026
-# Installs into this system: run as root in a throwaway Debian 13 container only.
+# Installs into this system: run as root in a throwaway Debian or Ubuntu container only:
+#   upgrade-test.sh <dir with the .deb files>
 set -euo pipefail
 
 readonly kOut=$1

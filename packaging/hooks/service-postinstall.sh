@@ -1,0 +1,19 @@
+readonly kKind=@KIND@
+readonly kUnit=@UNIT@
+
+case "$1" in
+    abort-*) exit 0 ;;
+esac
+reloadUnits
+bazarish-setup init "$kKind"
+if isFirstInstall "$@"; then
+    if bazarish-setup ready "$kKind"; then
+        enableService "$kUnit"
+    elif [ "$(initSystem)" = systemd ]; then
+        systemctl enable "$kUnit.service"
+    elif [ "$(initSystem)" = openrc ]; then
+        rc-update add "$kUnit" default > /dev/null
+    fi
+elif bazarish-setup ready "$kKind"; then
+    restartIfEnabled "$kUnit"
+fi

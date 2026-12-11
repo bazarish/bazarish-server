@@ -30,8 +30,8 @@ the file. Each component ships a `config.example.json`.
 
 ## Building
 
-The target platform is **Debian 13**: that is what these components are built,
-tested and deployed on, and the only one their behaviour is stated for.
+The packages are built statically against musl, in Alpine, and run on any Linux on
+x86_64 or aarch64. A build from source needs only the libraries `CMakeLists.txt` names.
 
 ```
 git clone --recurse-submodules https://github.com/bazarish/bazarish-server
@@ -48,7 +48,11 @@ build-core`); it then picks up the same `common` submodule from one directory up
 
 ## Installing
 
-`packaging/deb/build.sh <out-dir>` builds, tests and packs six Debian 13 packages:
+`packaging/static/Containerfile` is the builder: Alpine with every library the services
+link, static. Inside it `packaging/static/build.sh <source> <build dir>` builds and tests,
+and `packaging/static/pack.sh <source> <build dir> <out dir>` packs the same programs
+three ways: deb and rpm with systemd units, apk with OpenRC scripts. Only the init files
+differ; the install hooks are one POSIX shell script for all three.
 
 | Package | What it installs |
 |---|---|
@@ -64,21 +68,22 @@ the other, on the same host or on another. Every package but `bazarish-setup` de
 it.
 
 Every binary here reports the nearest release tag `vX.Y.Z` as `X.Y.Z (<commit>)`, or
-`dev (<commit>)` before the first one. A package built on the tag is version `X.Y.Z`;
-one built after it is `X.Y.Z+<commits since the tag>.<commit>`, newer than the tag and
-older than the next one; before the first tag it is `0~dev.<commits>+<commit>`.
+`dev (<commit>)` before the first one. A package is version `X.Y.Z` with the commits
+since the tag as its release, `X.Y.Z-<commits>`, read the same way by dpkg, rpm and apk;
+before the first tag it is `0.0.0-<commits>`.
 
 The first install of a service runs `bazarish-setup init <service>`: it writes the
 service's config into `/etc/bazarish`, its keys under `/var/lib/bazarish`, links it with
-the services already on this host over loopback, and enables its unit. A unit starts
-only once `bazarish-setup ready <service>` says its links are all there, so a service
-that waits for another host is enabled and stays down until it is linked. At the end
-of an install `bazarish-setup waiting` says what each service here still waits for.
+the services already on this host over loopback, and enables its unit or OpenRC script. A
+service starts only once `bazarish-setup ready <service>` says its links are all there, so
+a service that waits for another host is enabled and stays down until it is linked. At the
+end of an install through `setup.sh` `bazarish-setup waiting` says what each service here
+still waits for; `bazarish-setup status` says it at any time.
 
 An upgrade or a reinstall leaves `/etc/bazarish` and `/var/lib/bazarish` exactly as
 they were and restarts only the units that are enabled; a unit the operator disabled
-stays disabled. `packaging/deb/upgrade-test.sh` checks this byte by byte over an
-installed server, in a throwaway container.
+stays disabled. `packaging/static/upgrade-test.sh` checks this byte by byte over an
+installed server, in a throwaway Debian container.
 
 ### bazarish-setup
 
@@ -94,7 +99,7 @@ installed server, in a throwaway container.
 | `gateway-link [<public address>]` | the link clients take for this gateway |
 
 `<service>` is `server-core`, `server-service`, `facade`, `admin-panel` or `gateway`.
-A command that changes a service restarts its unit when the unit is enabled.
+A command that changes a service restarts it when it is enabled, under systemd or OpenRC.
 
 A token names where a service is reached and the key it presents; a server service's
 and a panel's also name their signing key. Pass tokens over a channel you trust: a
@@ -113,10 +118,12 @@ of the setup reach them:
 ### Everything on one host
 
 ```
-apt install ./bazarish-setup_*.deb ./bazarish-server-core_*.deb \
-    ./bazarish-server-service_*.deb ./bazarish-facade_*.deb \
-    ./bazarish-admin-panel_*.deb ./bazarish-gateway_*.deb
+curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-server-core \
+    bazarish-server-service bazarish-facade bazarish-admin-panel bazarish-gateway
 ```
+
+`setup.sh` adds the signed Bazarish repository to apt, dnf, zypper or apk, whichever the
+system has, and installs the packages named; later upgrades come with the system's own.
 
 The install links every service with every other and prints the two steps left: sign
 in to the panel through an SSH tunnel, and give the gateway its public address with
@@ -126,8 +133,8 @@ in to the panel through an SSH tunnel, and give the gateway its public address w
 ### The server: core, service and panel
 
 ```
-apt install ./bazarish-setup_*.deb ./bazarish-server-core_*.deb \
-    ./bazarish-server-service_*.deb ./bazarish-admin-panel_*.deb
+curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-server-core \
+    bazarish-server-service bazarish-admin-panel
 ```
 
 With the server service on another host, install `bazarish-server-core` and
@@ -150,7 +157,7 @@ takes the server service's token first.
 ### A facade on its own host
 
 ```
-facade host:   apt install ./bazarish-setup_*.deb ./bazarish-facade_*.deb
+facade host:   curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-facade
 server host:   bazarish-setup listen server-core <server address>
                bazarish-setup listen server-service <server address>
                bazarish-setup token server-core
@@ -170,7 +177,7 @@ and the address reaches the descriptor users paste.
 ### A gateway
 
 ```
-apt install ./bazarish-setup_*.deb ./bazarish-gateway_*.deb
+curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-gateway
 bazarish-setup gateway-link https://<the front's name>
 ```
 

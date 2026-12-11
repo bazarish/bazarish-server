@@ -23,6 +23,8 @@ constexpr const char* kStateDir = "/var/lib/bazarish";
 constexpr const char* kPanelAssets = "/usr/share/bazarish-admin-panel/web";
 constexpr const char* kPortalAssets = "/usr/share/bazarish-server-service/portal";
 constexpr const char* kSystemdRunning = "/run/systemd/system";
+constexpr const char* kOpenRcRunning = "/run/openrc";
+constexpr const char* kOpenRcBootLevel = "/etc/runlevels/default/";
 constexpr const char* kServiceUser = "bazarish";
 constexpr int kNotReady = 1;
 constexpr int kFailed = 1;
@@ -82,15 +84,23 @@ void restart(const setup::Changed& changed)
 {
     for (const setup::Kind kind : changed) {
         const std::string unit = setup::unitOf(kind);
-        if (!fs::exists(kSystemdRunning)) {
+        if (fs::exists(kSystemdRunning)) {
+            if (run("systemctl is-enabled --quiet " + unit) != 0) {
+                continue;
+            }
+            if (run("systemctl restart " + unit) != 0) {
+                throw std::runtime_error(unit + " did not restart: journalctl -u " + unit);
+            }
+        } else if (fs::exists(kOpenRcRunning)) {
+            if (!fs::exists(kOpenRcBootLevel + unit)) {
+                continue;
+            }
+            if (run("rc-service " + unit + " restart") != 0) {
+                throw std::runtime_error(unit + " did not restart: /var/log/bazarish/" + unit + ".log");
+            }
+        } else {
             std::printf("changed: %s\n", unit.c_str());
             continue;
-        }
-        if (run("systemctl is-enabled --quiet " + unit) != 0) {
-            continue;
-        }
-        if (run("systemctl restart " + unit) != 0) {
-            throw std::runtime_error(unit + " did not restart: journalctl -u " + unit);
         }
         std::printf("restarted: %s\n", unit.c_str());
     }

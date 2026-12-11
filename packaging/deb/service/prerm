@@ -1,7 +1,0 @@
-#!/bin/sh
-# Bazarish project (c) 2026
-set -e
-
-if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-    systemctl stop @UNIT@.service
-fi

@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# Bazarish project (c) 2026
+
+description="@DESCRIPTION@"
+command=@PROGRAM@
+command_args="--config /etc/bazarish/@CONFIG@"
+command_user=bazarish:bazarish
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+rc_ulimit="-n 65536"
+output_log=/var/log/bazarish/@UNIT@.log
+error_log=/var/log/bazarish/@UNIT@.log
+
+depend() {
+    need net
+    after firewall
+}
+
+start_pre() {
+    checkpath -d -o bazarish:bazarish -m 0750 /var/lib/bazarish /var/log/bazarish
+    @CONDITION@
+}

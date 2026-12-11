@@ -1,0 +1,168 @@
+#!/bin/bash
+# Bazarish project (c) 2026
+# Sourced by the pack scripts: one payload, packed as deb and rpm with systemd units and as apk
+# with OpenRC scripts. Needs nfpm.
+
+readonly kPackFormats=(deb rpm apk)
+readonly kHooks=$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" && pwd)
+readonly kOpenRcTemplate=$(cd "$(dirname "${BASH_SOURCE[0]}")/../openrc" && pwd)/service.in
+
+# Sets kVersion from the nearest vX.Y.Z tag, 0.0.0 without one, and kRelease from the commits
+# since it: every format reads version-release the same way.
+packVersion() {
+    local described
+    if described=$(git describe --tags --long --match 'v[0-9]*' 2>/dev/null); then
+        local -r tag=${described%-*-g*}
+        if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "a release tag is v and three numbers, as in v1.2.3: $tag" >&2
+            exit 1
+        fi
+        local since=${described#"$tag"-}
+        kVersion=${tag#v}
+        kRelease=${since%%-*}
+    else
+        kVersion=0.0.0
+        kRelease=$(git rev-list --count HEAD)
+    fi
+    readonly kVersion kRelease
+}
+
+# dependsOn <format> <package>: this build of another package, in the format's own spelling.
+dependsOn() {
+    case $1 in
+        deb) echo "$2 (= $kVersion-$kRelease)" ;;
+        rpm) echo "$2 = $kVersion-$kRelease" ;;
+        apk) echo "$2=$kVersion-r$kRelease" ;;
+    esac
+}
+
+# writeHook <file> <apk argument or empty> <sed script> <body>...
+writeHook() {
+    local -r file=$1 apkArgument=$2 edits=$3
+    shift 3
+    {
+        printf '#!/bin/sh\nset -e\n'
+        if [ -n "$apkArgument" ]; then
+            printf 'set -- %s "$@"\n' "$apkArgument"
+        fi
+        cat "$kHooks/lib.sh"
+        for body in "$@"; do
+            sed "$edits" "$body"
+        done
+    } > "$file"
+}
+
+# openRcScript <file> <description> <program> <config> <unit> <condition>
+openRcScript() {
+    sed -e "s|@DESCRIPTION@|$2|" -e "s|@PROGRAM@|$3|" -e "s|@CONFIG@|$4|" -e "s|@UNIT@|$5|" \
+        -e "s|@CONDITION@|$6|" "$kOpenRcTemplate" > "$1"
+}
+
+# nfpmPack <name> <stage> <hooks dir> <out dir> <summary> <description> <dependency>...
+# The stage holds the payload under payload/ and the init files under systemd/ and openrc/;
+# a dependency is a package name, or name@ for this very build of it.
+nfpmPack() {
+    local -r name=$1 stage=$2 hooks=$3 out=$4 summary=$5 description=$6
+    shift 6
+    local -r dependencies=("$@")
+    local -r config=$stage/nfpm.yaml
+    {
+        echo "name: $name"
+        echo "arch: $kArch"
+        echo "platform: linux"
+        echo "version: $kVersion"
+        echo "release: $kRelease"
+        echo "maintainer: Bazarish <gusto@bazari.sh>"
+        echo "homepage: https://bazarish.org"
+        echo "license: GPL-3.0-only"
+        echo "description: |-"
+        echo "  $summary"
+        echo "  $description"
+        echo "contents:"
+        (cd "$stage/payload" && find . \( -type f -o -type l \) | sort) | while read -r found; do
+            local path=${found#./}
+            local target=/$path
+            if [ -L "$stage/payload/$path" ]; then
+                echo "  - src: $(readlink "$stage/payload/$path")"
+                echo "    dst: $target"
+                echo "    type: symlink"
+            else
+                echo "  - src: $stage/payload/$path"
+                echo "    dst: $target"
+            fi
+        done
+        for unit in "$stage"/systemd/*; do
+            if [ ! -e "$unit" ]; then
+                continue
+            fi
+            for format in deb rpm; do
+                echo "  - src: $unit"
+                echo "    dst: /usr/lib/systemd/system/$(basename "$unit")"
+                echo "    packager: $format"
+            done
+        done
+        for script in "$stage"/openrc/*; do
+            if [ ! -e "$script" ]; then
+                continue
+            fi
+            echo "  - src: $script"
+            echo "    dst: /etc/init.d/$(basename "$script")"
+            echo "    packager: apk"
+            echo "    file_info:"
+            echo "      mode: 0755"
+        done
+        echo "overrides:"
+        for format in "${kPackFormats[@]}"; do
+            echo "  $format:"
+            echo "    depends:"
+            for dependency in "${dependencies[@]}"; do
+                if [ "${dependency%@}" != "$dependency" ]; then
+                    echo "      - \"$(dependsOn "$format" "${dependency%@}")\""
+                else
+                    echo "      - $dependency"
+                fi
+            done
+            echo "    scripts:"
+            for hook in "$hooks/$format"/*; do
+                if [ -e "$hook" ] && [ "$(basename "$hook")" != postupgrade ]; then
+                    echo "      $(basename "$hook"): $hook"
+                fi
+            done
+        done
+        if [ -f "$hooks/apk/postupgrade" ]; then
+            echo "apk:"
+            echo "  scripts:"
+            echo "    postupgrade: $hooks/apk/postupgrade"
+        fi
+    } > "$config"
+    mkdir -p "$out"
+    nfpm package -f "$config" --packager deb --target "$out/" > /dev/null
+    nfpm package -f "$config" --packager rpm --target "$out/" > /dev/null
+    # apk finds a package in a repository by this name alone.
+    nfpm package -f "$config" --packager apk \
+        --target "$out/$name-$kVersion-r$kRelease.apk" > /dev/null
+}
+
+# hookSet <dir> <sed script> <postinstall body> [<preremove body>]: the hooks of one package in
+# every format's layout.
+hookSet() {
+    local -r dir=$1 edits=$2 install=$3 remove=${4:-}
+    mkdir -p "$dir/deb" "$dir/rpm" "$dir/apk"
+    for format in deb rpm; do
+        writeHook "$dir/$format/postinstall" "" "$edits" "$install"
+        writeHook "$dir/$format/postremove" "" "$edits" "$kHooks/postremove.sh"
+    done
+    writeHook "$dir/apk/postinstall" apk-install "$edits" "$install"
+    writeHook "$dir/apk/postupgrade" apk-upgrade "$edits" "$install"
+    if [ -n "$remove" ]; then
+        writeHook "$dir/deb/preremove" "" "$edits" "$remove"
+        writeHook "$dir/rpm/preremove" "" "$edits" "$remove"
+        writeHook "$dir/apk/preremove" apk-remove "$edits" "$remove"
+    fi
+}
+
+# stripInto <built program> <installed path>
+stripInto() {
+    install -D -m 0755 "$1" "$2"
+    strip --strip-unneeded "$2"
+}

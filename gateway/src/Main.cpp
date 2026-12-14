@@ -62,15 +62,7 @@ void printUsage()
 
 std::filesystem::path webDirectory(const char* const argv0)
 {
-    std::error_code failure;
-    const std::filesystem::path self = std::filesystem::weakly_canonical(argv0, failure);
-    if (!failure && self.has_parent_path()) {
-        const std::filesystem::path beside = self.parent_path() / kWebDirectory;
-        if (std::filesystem::is_directory(beside, failure)) {
-            return beside;
-        }
-    }
-    return std::filesystem::current_path() / kWebDirectory;
+    return std::filesystem::weakly_canonical(argv0).parent_path() / kWebDirectory;
 }
 
 int printInvite(const bazarish::gateway::Settings& settings)
@@ -158,7 +150,8 @@ int main(const int argc, const char** argv)
     const int port = gateway.start();
     bazarish::gateway::Manage manage(
         bazarish::gateway::Manage::Options{
-            configPath, settings.stateDir, settings.admin, webDirectory(argv[0]), settings.webHost, settings.webPort},
+            configPath, settings.stateDir, settings.admin,
+            settings.webPort.has_value() ? webDirectory(argv[0]) : std::filesystem::path(), settings.webHost, settings.webPort},
         bazarish::gateway::ManageHooks{
             [&gateway]() {
                 nlohmann::json status = gateway.statusReport();

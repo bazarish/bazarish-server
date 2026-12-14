@@ -19,6 +19,7 @@ constexpr char kHostLabel[] = "Gateway torrents";
 constexpr char kInfoOverJoined[] = "the torrent's info is longer than a gateway carries";
 constexpr std::size_t kListSeparatorBytes = 1;
 constexpr std::chrono::seconds kSeedSearchPeriod{5};
+constexpr std::size_t kMaxWaitingFramesPerSession = 16;
 
 template <typename List>
 void requireAtMost(const List& list, const std::size_t most, const char* what)
@@ -212,6 +213,22 @@ void SessionTorrents::refuse(const Frame& frame, const Fault fault, const std::s
     if (!send_(encodeJson(FrameType::eError, frame.ref, {{"code", faultName(fault)}, {"message", why}}))) {
         bazarish::log::info("torrents: a refused {} found no control socket", frameTypeName(frame.type));
     }
+}
+
+bool SessionTorrents::holdWaiting()
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (waiting_ >= kMaxWaitingFramesPerSession) {
+        return false;
+    }
+    ++waiting_;
+    return true;
+}
+
+void SessionTorrents::releaseWaiting()
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    --waiting_;
 }
 
 std::shared_ptr<SessionTorrents::Host> SessionTorrents::hostOf(const std::uint32_t id) const
@@ -429,9 +446,6 @@ void SessionTorrents::open(const Frame& frame, const i2p::OpenedTorrents& opened
     if (picked) {
         said["keys"] = toBase64(opened.keys.blob());
     }
-    if (const std::optional<i2p::DhtNode> node = host->host->dhtNode()) {
-        said["dhtPort"] = node->port;
-    }
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         hosts_[frame.ref] = host;
@@ -487,7 +501,10 @@ void SessionTorrents::add(Host& host, const std::uint32_t hostId, const nlohmann
         const std::lock_guard<std::mutex> lock(mutex_);
         held = host.torrents.count(add.infoHash) > 0;
         host.fetches[add.infoHash] = add;
-        host.named[add.infoHash].insert(add.peers.begin(), add.peers.end());
+        std::set<std::string>& named = host.named[add.infoHash];
+        if (named.size() + add.peers.size() <= kMaxTorrentPeers) {
+            named.insert(add.peers.begin(), add.peers.end());
+        }
     }
     if (!held && copyLocally(hostId, host, add, add.peers)) {
         return;
@@ -525,16 +542,6 @@ void SessionTorrents::onFrame(const Frame& frame)
                 host->host->connect(hash, peers);
                 break;
             }
-            case FrameType::eTorrentFindPeers: {
-                const nlohmann::json& node = body.at("node");
-                host->host->findPeers(i2p::torrentHashFromText(body.at("infohash").get<std::string>()),
-                    i2p::DhtNode{node.at("host").get<std::string>(), node.at("port").get<std::uint16_t>()});
-                break;
-            }
-            case FrameType::eTorrentDhtPeer:
-                host->host->addDhtPeer(i2p::torrentHashFromText(body.at("infohash").get<std::string>()),
-                    body.at("peer").get<std::string>());
-                break;
             case FrameType::eTorrentRemove: {
                 const i2p::TorrentHash hash = i2p::torrentHashFromText(body.at("infohash").get<std::string>());
                 host->host->remove(hash, false);
@@ -748,8 +755,6 @@ bool Torrents::handles(const FrameType type)
         case FrameType::eTorrentsStop:
         case FrameType::eTorrentAdd:
         case FrameType::eTorrentConnect:
-        case FrameType::eTorrentFindPeers:
-        case FrameType::eTorrentDhtPeer:
         case FrameType::eTorrentRemove:
         case FrameType::eStorageData:
         case FrameType::eStorageDone:
@@ -798,10 +803,26 @@ bool Torrents::onFrame(const std::shared_ptr<Session>& session, const Frame& fra
         torrents->answered(frame);
         return true;
     }
-    if (frame.type == FrameType::eTorrentsOpen) {
-        return post([this, torrents, frame]() { open(torrents, frame); });
+    if (!torrents->holdWaiting()) {
+        torrents->refuse(frame, Fault::eRefused, "this session has as many torrent frames waiting as it may");
+        return true;
     }
-    return post([torrents, frame]() { torrents->onFrame(frame); });
+    bool posted = false;
+    if (frame.type == FrameType::eTorrentsOpen) {
+        posted = post([this, torrents, frame]() {
+            torrents->releaseWaiting();
+            open(torrents, frame);
+        });
+    } else {
+        posted = post([torrents, frame]() {
+            torrents->releaseWaiting();
+            torrents->onFrame(frame);
+        });
+    }
+    if (!posted) {
+        torrents->releaseWaiting();
+    }
+    return posted;
 }
 
 void Torrents::open(const std::shared_ptr<SessionTorrents>& torrents, const Frame& frame)
@@ -811,7 +832,6 @@ void Torrents::open(const std::shared_ptr<SessionTorrents>& torrents, const Fram
         const nlohmann::json body = bodyJson(frame);
         i2p::TorrentHostConfig config;
         config.label = kHostLabel;
-        config.dht = body.value("dht", false);
         config.trackers = body.value("trackers", std::vector<std::string>());
         requireAtMost(config.trackers, kMaxTorrentTrackers, "trackers");
         if (!body.contains("keys")) {

@@ -111,7 +111,10 @@ The app reaches the gateway at its management address, a b33 whose keys are
 `state/manage.keys`, and signs every call with the account key. The same calls
 answer on the page at `webListen` (127.0.0.1 only; reach it over SSH), signed in
 with the account key; its QR code hands the management address to another
-device of that account, without an invite.
+device of that account, without an invite. While the gateway has no
+administrator, the page's first sign-in also takes the token in
+`state/manage.token`, and the page answers only for the `webListen` host,
+`localhost`, `127.0.0.1` and `[::1]`.
 
 From the app the administrator sets the front: a domain or IP address, a port,
 a self-signed or Let's Encrypt certificate or plain HTTP, and what any other path

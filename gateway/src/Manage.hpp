@@ -30,7 +30,6 @@ inline constexpr char kManageKeysFile[] = "manage.keys";
 inline constexpr char kLocalTokenFile[] = "manage.token";
 inline constexpr char kLocalHeader[] = "X-Bazarish-Local";
 
-// What the management routes ask of the running gateway.
 struct ManageHooks {
     std::function<nlohmann::json()> status;
     std::function<nlohmann::json()> settings;
@@ -60,7 +59,6 @@ public:
     Manage(const Manage&) = delete;
     Manage& operator=(const Manage&) = delete;
 
-    // The loopback listeners; the I2P face answers only once published.
     void start();
     void publish(i2p::Router& router, i2p::Privacy privacy);
     void stop();
@@ -77,9 +75,10 @@ private:
     std::string admin() const;
     nlohmann::json inviteMade(std::int64_t now);
     void join(const std::string& secret, const std::string& fingerprint, std::int64_t now);
-    std::string signIn(const std::string& challenge, const std::string& blob, std::int64_t now);
+    std::string signIn(const std::string& challenge, const std::string& blob, bool local, std::int64_t now);
+    bool fromThisHost(const http::Request& request) const;
     void claimLocked(const std::string& fingerprint);
-    std::string link(const std::string& tail) const;
+    static std::string link(const std::string& address, const std::string& tail);
 
     const Options options_;
     const ManageHooks hooks_;

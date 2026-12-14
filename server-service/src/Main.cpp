@@ -318,6 +318,9 @@ int main(const int argc, const char** argv)
         portalOptions.assetsDirectory = fs::path(nodeConfig.portalAssets);
         portalOptions.settings = settings;
         portalOptions.logins = logins;
+        portalOptions.userLocks = userLocks;
+        portalOptions.accountExists
+            = [&store](const std::string& user) { return store.getAccount(user).has_value(); };
         portalOptions.accountUsage = [&operatorPush](const std::string& user) {
             return operatorPush.accountUsage(user);
         };

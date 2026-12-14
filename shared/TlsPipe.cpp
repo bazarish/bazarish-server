@@ -38,6 +38,8 @@ namespace bazarish::server {
 namespace {
 
 constexpr std::size_t kChunkBytes = 16 * 1024;
+constexpr std::size_t kMaxInboxChunks = 16;
+constexpr std::size_t kMaxInboxBytes = kMaxInboxChunks * kChunkBytes;
 
 using Written = std::shared_ptr<std::promise<boost::system::error_code>>;
 
@@ -87,11 +89,15 @@ struct TlsPipe::Impl {
         stream.async_read_some(asio::buffer(chunk),
             [this](const boost::system::error_code& code, const std::size_t got) {
                 std::function<void()> told;
+                bool more = false;
                 {
                     const std::lock_guard<std::mutex> lock(mutex);
                     inbox.insert(inbox.end(), chunk.begin(),
                         chunk.begin() + static_cast<std::ptrdiff_t>(got));
-                    if (code) {
+                    if (!code) {
+                        paused = inbox.size() >= kMaxInboxBytes;
+                        more = !paused;
+                    } else {
                         ended = true;
                         const bool closedCleanly
                             = code == asio::error::eof || code == ssl::error::stream_truncated;
@@ -105,10 +111,19 @@ struct TlsPipe::Impl {
                 if (told) {
                     told();
                 }
-                if (!code) {
+                if (more) {
                     readNext();
                 }
             });
+    }
+
+    void resumeLocked(const bool wanted)
+    {
+        if (!paused || ended || (!wanted && inbox.size() >= kMaxInboxBytes)) {
+            return;
+        }
+        paused = false;
+        asio::post(io, [this]() { readNext(); });
     }
 
     void writeNext()
@@ -145,11 +160,12 @@ struct TlsPipe::Impl {
     std::condition_variable changed;
     std::deque<unsigned char> inbox;
     bool ended = false;
+    bool paused = false;
     std::function<void()> onEnded;
     std::deque<std::pair<std::vector<unsigned char>, Written>> outbox;
 };
 
-TlsPipe::TlsPipe(std::unique_ptr<Impl> impl)
+TlsPipe::TlsPipe(Made, std::unique_ptr<Impl> impl)
     : impl_(std::move(impl))
 {
 }
@@ -185,7 +201,7 @@ std::unique_ptr<TlsPipe> TlsPipe::dial(const std::string& host, const int port,
         throw std::runtime_error("tls pipe: the key is not the pinned one");
     }
     raw.begin();
-    return std::unique_ptr<TlsPipe>(new TlsPipe(std::move(impl)));
+    return std::make_unique<TlsPipe>(Made{}, std::move(impl));
 }
 
 std::unique_ptr<TlsPipe> TlsPipe::serve(const int protocolFamily, const int socket,
@@ -201,7 +217,7 @@ std::unique_ptr<TlsPipe> TlsPipe::serve(const int protocolFamily, const int sock
     raw.finish(deadline, "the handshake");
     raw.peerPin = tls::pinOf(raw.stream.native_handle());
     raw.begin();
-    return std::unique_ptr<TlsPipe>(new TlsPipe(std::move(impl)));
+    return std::make_unique<TlsPipe>(Made{}, std::move(impl));
 }
 
 const std::string& TlsPipe::peerPin() const
@@ -212,6 +228,7 @@ const std::string& TlsPipe::peerPin() const
 std::size_t TlsPipe::readSome(const ByteBuffer buffer)
 {
     std::unique_lock<std::mutex> lock(impl_->mutex);
+    impl_->resumeLocked(impl_->inbox.empty());
     impl_->changed.wait(lock, [this]() { return !impl_->inbox.empty() || impl_->ended; });
     if (impl_->inbox.empty()) {
         if (impl_->failure) {
@@ -224,6 +241,7 @@ std::size_t TlsPipe::readSome(const ByteBuffer buffer)
         buffer.begin());
     impl_->inbox.erase(
         impl_->inbox.begin(), impl_->inbox.begin() + static_cast<std::ptrdiff_t>(got));
+    impl_->resumeLocked(false);
     return got;
 }
 
@@ -235,6 +253,7 @@ std::string TlsPipe::readLine(const std::size_t maxBytes)
         if (newline != impl_->inbox.end()) {
             std::string line(impl_->inbox.begin(), newline);
             impl_->inbox.erase(impl_->inbox.begin(), newline + 1);
+            impl_->resumeLocked(false);
             return line;
         }
         if (impl_->inbox.size() > maxBytes) {
@@ -243,6 +262,7 @@ std::string TlsPipe::readLine(const std::size_t maxBytes)
         if (impl_->ended) {
             throw std::runtime_error("tls pipe: the line was cut off");
         }
+        impl_->resumeLocked(true);
         impl_->changed.wait(lock);
     }
 }

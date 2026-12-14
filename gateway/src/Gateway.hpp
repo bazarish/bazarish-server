@@ -179,6 +179,7 @@ private:
     std::optional<DirectRoute> directFor(const std::string& host) const;
     std::shared_ptr<EndpointEntry> localFor(
         const std::string& host, std::shared_ptr<Session>& owner) const;
+    std::size_t endpointsLocked() const;
     void unpublishLocked(const EndpointEntry& entry);
     bool goneHereLocked(const std::string& host);
     static bool readsLeaseSetOf(const EndpointEntry& from, const EndpointEntry& to);

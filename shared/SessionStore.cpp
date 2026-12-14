@@ -4,6 +4,7 @@
 #include <bazarish/Auth.hpp>
 #include <bazarish/Crypto.hpp>
 
+#include <algorithm>
 #include <climits>
 #include <stdexcept>
 
@@ -14,6 +15,8 @@ constexpr std::int64_t kSweepIntervalSeconds = 300;
 constexpr std::size_t kSessionIdChars = 32;
 constexpr std::uint64_t kHandleWindow = 64;
 constexpr std::size_t kJitterBytes = 2;
+constexpr std::size_t kMaxSessionsPerDevice = 32;
+constexpr std::size_t kMaxSessions = 16384;
 }  // namespace
 
 std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretBytes& secret,
@@ -42,8 +45,15 @@ std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretByt
             outExpiresUnix = found->second.expiresUnix;
             return id;
         }
-        if (found != sessions_.end()) {
-            forgetHandlesLocked(found->second);
+        sweepLocked(now);
+        if (sessions_.size() >= kMaxSessions) {
+            throw std::runtime_error("this server holds as many sessions as it may");
+        }
+        const auto sameDevice = std::count_if(sessions_.begin(), sessions_.end(), [&caller](const auto& held) {
+            return held.second.caller.user == caller.user && held.second.caller.device == caller.device;
+        });
+        if (static_cast<std::size_t>(sameDevice) >= kMaxSessionsPerDevice) {
+            throw std::runtime_error("this device holds as many sessions as it may");
         }
         sessions_[id] = session;
         indexHandlesLocked(session);
@@ -66,20 +76,25 @@ void SessionStore::forgetHandlesLocked(const Session& session)
     }
 }
 
+void SessionStore::sweepLocked(const std::int64_t now)
+{
+    lastSweep_ = now;
+    for (auto it = sessions_.begin(); it != sessions_.end();) {
+        if (it->second.expiresUnix <= now) {
+            forgetHandlesLocked(it->second);
+            it = sessions_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 std::optional<SessionStore::Session> SessionStore::findByHandle(
     const std::string& handle, const std::int64_t now)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (now - lastSweep_ > kSweepIntervalSeconds) {
-        lastSweep_ = now;
-        for (auto it = sessions_.begin(); it != sessions_.end();) {
-            if (it->second.expiresUnix <= now) {
-                forgetHandlesLocked(it->second);
-                it = sessions_.erase(it);
-            } else {
-                ++it;
-            }
-        }
+        sweepLocked(now);
     }
     const auto handle_ = handles_.find(handle);
     if (handle_ == handles_.end()) {

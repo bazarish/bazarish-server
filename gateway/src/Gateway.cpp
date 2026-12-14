@@ -43,6 +43,10 @@ constexpr i2p::Privacy kCallPrivacy = i2p::Privacy::eMinimal;
 constexpr std::chrono::seconds kServerHandshake{10};
 constexpr std::size_t kMaxServedListBytes = 16 * 1024 * 1024;
 
+constexpr std::size_t kMaxOpenings = 1024;
+constexpr std::size_t kMaxSessions = 4096;
+constexpr std::size_t kMaxEndpoints = 16384;
+
 http::Response opsRefusal(const int status, const std::string& message)
 {
     return {status, "application/json", {}, nlohmann::json{{"error", {{"message", message}}}}.dump()};
@@ -465,9 +469,9 @@ int Gateway::start()
         settings_.watchPool, DestinationPool::Use::eWatching);
     torrents_.keepWarm(settings_.torrentPool);
     bindOps();
+    running_.store(true);
     const int bound = server_.start();
     bazarish::log::info("its fingerprint, which a link carries: {}", identity_.fingerprint());
-    running_.store(true);
     status_ = std::thread([this]() { statusLoop(); });
     link_ = std::thread([this]() { linkLoop(); });
     return bound;
@@ -602,9 +606,18 @@ std::shared_ptr<i2p::Endpoint> Gateway::endpointFor(const i2p::EndpointConfig& c
 
 void Gateway::rawOpened(const http::SocketPtr& raw)
 {
+    bool full = false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        openings_[raw] = 0;
+        full = openings_.size() >= kMaxOpenings;
+        if (!full) {
+            openings_[raw] = 0;
+        }
+    }
+    if (full) {
+        ++refused_;
+        refuse(raw, "the gateway holds as many openings as it may");
+        return;
     }
     const Bytes card = cover_.seal(gateway::padded(card_));
     raw->send(std::vector<unsigned char>(card.begin(), card.end()));
@@ -703,9 +716,16 @@ void Gateway::handshake(const http::SocketPtr& raw, const Bytes& message)
         std::shared_ptr<Session> fresh;
         {
             const std::lock_guard<std::mutex> lock(mutex_);
-            fresh = sessions_.open(now);
-            fresh->key = welcome.sessionKey;
-            welcome.tickets = fresh->issueTickets(gateway::kTicketsHeld);
+            if (running_.load() && sessions_.size() < kMaxSessions) {
+                fresh = sessions_.open(now);
+                fresh->key = welcome.sessionKey;
+                welcome.tickets = fresh->issueTickets(gateway::kTicketsHeld);
+            }
+        }
+        if (fresh == nullptr) {
+            ++refused_;
+            refuse(raw, "the gateway holds as many sessions as it may, or is stopping");
+            return;
         }
         const Bytes answer = gateway::makeWelcome(cover_, welcome, *client, identity_);
         raw->send(std::vector<unsigned char>(answer.begin(), answer.end()));
@@ -1154,6 +1174,15 @@ http::SocketPtr Gateway::laneFor(const Session& session, const Frame& frame) con
     }
 }
 
+std::size_t Gateway::endpointsLocked() const
+{
+    std::size_t held = 0;
+    for (const std::shared_ptr<Session>& session : sessions_.all()) {
+        held += session->endpoints.size();
+    }
+    return held;
+}
+
 std::shared_ptr<EndpointEntry> Gateway::localFor(
     const std::string& host, std::shared_ptr<Session>& owner) const
 {
@@ -1221,11 +1250,12 @@ void Gateway::onEndpointCreate(const std::shared_ptr<Session>& session,
                 session->serial, frame.ref);
             return;
         }
-        full = session->retired || session->endpoints.size() >= kMaxEndpointsPerSession;
+        full = session->retired || session->endpoints.size() >= kMaxEndpointsPerSession
+            || endpointsLocked() >= kMaxEndpoints;
     }
     if (full) {
         fail(socket, frame.ref, Fault::eRefused,
-            "this session holds as many destinations as it may");
+            "this session or the gateway holds as many destinations as it may");
         return;
     }
     {
@@ -1254,8 +1284,7 @@ void Gateway::onEndpointCreate(const std::shared_ptr<Session>& session,
     }
     if (routable && !local) {
         bazarish::log::info(
-            "a destination for {} goes into I2P, not routed here; the server lists {}",
-            target, servedHere);
+            "a destination goes into I2P, not routed here; the server lists {}", servedHere);
     }
     std::shared_ptr<i2p::Endpoint> endpoint;
     std::string publicBase64;
@@ -1303,8 +1332,8 @@ void Gateway::onEndpointCreate(const std::shared_ptr<Session>& session,
         if (out) {
             out->send(answer);
         }
-        bazarish::log::info("session {}: {} destination {} made as {} in {} ms{}", session->serial,
-            kind, frame.ref, entry->host,
+        bazarish::log::info("session {}: {} destination {} made in {} ms{}", session->serial,
+            kind, frame.ref,
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - askedAt)
                 .count(),
@@ -1680,7 +1709,7 @@ void Gateway::onStreamOpen(const std::shared_ptr<Session>& session,
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         to = localFor(host, owner);
-        if (to != nullptr && to->raw) {
+        if (to != nullptr && (to->raw || !readsLeaseSetOf(*from, *to))) {
             to = nullptr;
         }
         if (to == nullptr && goneHereLocked(host)) {
@@ -1916,18 +1945,33 @@ bool Gateway::meetLocally(const std::shared_ptr<Session>& session,
     http::SocketPtr control;
     http::SocketPtr back;
     Bytes answer;
+    bool full = false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         control = owner->control;
         if (!control) {
             return false;
         }
-        there->id = owner->ids().next();
-        session->streams.emplace(here->id, here);
-        owner->streams.emplace(there->id, there);
-        answer = encode(FrameType::eStreamOpened, stream);
-        session->remember(stream, answer);
-        back = answerOn(*session, answerTo);
+        if (owner->streams.size() >= kMaxStreamsPerSession) {
+            answer = encodeJson(FrameType::eStreamReset, stream,
+                {{"code", faultName(Fault::eRefused)}, {"message", "the called session is full"}});
+            session->remember(stream, answer);
+            back = answerOn(*session, answerTo);
+            full = true;
+        } else {
+            there->id = owner->ids().next();
+            session->streams.emplace(here->id, here);
+            owner->streams.emplace(there->id, there);
+            answer = encode(FrameType::eStreamOpened, stream);
+            session->remember(stream, answer);
+            back = answerOn(*session, answerTo);
+        }
+    }
+    if (full) {
+        if (back) {
+            back->send(answer);
+        }
+        return true;
     }
     from->localRoute.store(true);
     to->localRoute.store(true);

@@ -142,16 +142,10 @@ void GrantStore::recordRegistration(
     const std::lock_guard<std::mutex> lock(mutex_);
     const fs::path path = grantPath(user);
     nlohmann::json body = grantRecord(path);
-    nlohmann::json& entry = body["approval"];
-    if (!entry.contains("requestedAt")) {
-        entry["requestedAt"] = now;
+    if (body.contains("approval")) {
+        return;
     }
-    if (!entry.contains("approvedAt")) {
-        entry["approvedAt"] = 0;
-    }
-    if (approved && entry.at("approvedAt").get<std::int64_t>() == 0) {
-        entry["approvedAt"] = now;
-    }
+    body["approval"] = {{"requestedAt", now}, {"approvedAt", approved ? now : 0}};
     writeFileAtomic(path, body.dump());
     tellChanged(user);
 }

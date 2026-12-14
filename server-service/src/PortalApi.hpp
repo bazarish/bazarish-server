@@ -6,6 +6,7 @@
 #include "Messages.hpp"
 #include "NodeSettings.hpp"
 #include "OperatorPush.hpp"
+#include "UserLocks.hpp"
 
 #include <bazarish/LoginChallenge.hpp>
 #include <bazarish/PortalSession.hpp>
@@ -33,6 +34,8 @@ struct PortalApiOptions {
     std::filesystem::path assetsDirectory;
     std::shared_ptr<NodeSettings> settings;
     std::shared_ptr<LoginMailbox> logins;
+    std::shared_ptr<UserLocks> userLocks;
+    std::function<bool(const std::string& user)> accountExists;
 
     std::function<std::optional<MailboxUsage>(const std::string& user)> accountUsage;
 
@@ -58,6 +61,7 @@ private:
     bool reseedFetching_ = false;
 
     void setupWebRoutes();
+    std::string signedIn(const std::string& user);
     std::string homePage(const bazarish::http::Request& request, const std::string& user,
         const std::string& error, bazarish::http::Response& response);
     std::string signInPanel(const std::string& error, bazarish::http::Response& response);

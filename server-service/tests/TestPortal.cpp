@@ -179,6 +179,8 @@ void testWebFlow()
     std::ofstream(nodeConfig) << "{}";
     options.settings = std::make_shared<NodeSettings>(nodeConfig, values);
     options.logins = std::make_shared<LoginMailbox>();
+    options.userLocks = std::make_shared<UserLocks>();
+    options.accountExists = [](const std::string&) { return false; };
     const std::string descriptor
         = encodeServerDescriptor({options.serverFingerprint, values.facades, values.reseeds});
 

@@ -553,12 +553,10 @@ endpoint's identifier is the `ref` of its `endpoint-create`.
 | 0x27 | `stream-answered` | gateway | stream | empty: the far end of a dialled stream has answered |
 | 0x30 | `raw-send` | client | endpoint | u16 BE host length, host, payload |
 | 0x31 | `raw-recv` | gateway | endpoint | payload |
-| 0x40 | `torrents-open` | client | host | `{"keys": "<i2p base64>", "dht": false, "trackers": ["<url>"]}`, answered `ok` with `{"host": "<b32>.b32.i2p", "dhtPort": n, "keys": "<i2p base64>"}`, `dhtPort` only with a DHT; `keys` optional: without them the gateway picks the destination, one opened ahead when the DHT is on and the trackers are the public four, and the answer carries its keys |
+| 0x40 | `torrents-open` | client | host | `{"keys": "<i2p base64>", "trackers": ["<url>"]}`, answered `ok` with `{"host": "<b32>.b32.i2p", "keys": "<i2p base64>"}`; `keys` optional: without them the gateway picks the destination, one opened ahead when the trackers are the public ones, and the answer carries its keys |
 | 0x41 | `torrents-stop` | client | request | `{"host": n}` |
 | 0x42 | `torrent-add` | client | request | `{"host": n, "infohash": "<hex>", "torrent": "<base64>", "name": "...", "peers": ["<b32>"], "sequential": false, "whole": true, "have": "<base64>"}`, `torrent` absent for a torrent named by its hash, `have` optional |
 | 0x43 | `torrent-connect` | client | request | `{"host": n, "infohash": "<hex>", "peers": ["<b32>"]}` |
-| 0x44 | `torrent-find-peers` | client | request | `{"host": n, "infohash": "<hex>", "node": {"host": "<b32>", "port": n}}` |
-| 0x45 | `torrent-dht-peer` | client | request | `{"host": n, "infohash": "<hex>", "peer": "<b32>"}` |
 | 0x46 | `torrent-remove` | client | request | `{"host": n, "infohash": "<hex>"}` |
 | 0x47 | `torrent-states` | gateway | host | `{"ready": true, "torrents": [...]}`, below |
 | 0x48 | `storage-read` | gateway | request | `{"host": n, "infohash": "<hex>", "offset": n, "length": n}` |
@@ -733,7 +731,7 @@ refilled the moment one is taken: one of unpublished `stream` destinations on
 its own settings - the shape of the facade link, a lookup and an outbound
 lease - one of published, realtime `raw` destinations for call media, one of
 published `raw` destinations on its own settings for watching presence, and one
-of torrent hosts on the public trackers and the DHT, taken by a `torrents-open`
+of torrent hosts on the public trackers, taken by a `torrents-open`
 without keys.
 A watching request is the one that brings a `readerKey`; the destination taken
 for it is given that key as it is handed out, which libi2pd takes from a running
@@ -844,7 +842,11 @@ about to be wrong about something.
 and no longer than `kMaxDialDeadline`; a longer one is a `bad-frame`. A session
 holds at most `kMaxDialsPerSession` dials and `lease-set-refresh` lookups at once,
 `kMaxEndpointsPerSession` destinations and `kMaxStreamsPerSession` streams; one more
-is `refused`.
+is `refused`. A stream to a destination of another session on the same gateway
+is reset `refused` when that session holds `kMaxStreamsPerSession` streams. The
+gateway as a whole holds at most 1024 sockets that have not yet made or joined a
+session, 4096 sessions and 16384 destinations: a socket or a hello over that is
+closed, a destination over it is `refused`.
 A LeaseSet that is not in the netDb yet is the one reason to dial again: the
 gateway asks again as soon as a lookup comes back empty, until the deadline. A
 router that knows no floodfill has nobody to ask, and the dial ends at once
@@ -951,7 +953,7 @@ unnecessary.
 ## Torrents
 
 A client that runs its torrents through a gateway keeps their files and runs no
-torrent engine. The gateway runs the engine on its router: the peers, the DHT,
+torrent engine. The gateway runs the engine on its router: the peers, the trackers,
 the pieces and their hashes. Whatever the engine would read from or write to a
 file it asks the client for instead, at the torrent offset.
 
@@ -965,7 +967,8 @@ file it asks the client for instead, at the torrent offset.
 - A session runs at most `kMaxTorrentHostsPerSession` hosts and
   `kMaxTorrentsPerSession` torrents across them; a `torrents-open` names at most
   `kMaxTorrentTrackers` trackers, and a `torrent-add` or `torrent-connect` at most
-  `kMaxTorrentPeers` peers. One more is `refused`.
+  `kMaxTorrentPeers` peers. One more is `refused`. At most 16 of a session's
+  torrent frames wait for the gateway at once; one more is `refused`.
 - `torrent-add` carries `whole: true` when every file of the torrent is already
   with the client. The gateway then seeds it without reading it first. With
   `whole: false` it starts with the pieces its `have` names, a BitTorrent

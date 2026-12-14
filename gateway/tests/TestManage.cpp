@@ -60,14 +60,14 @@ http::ClientResponse signedCall(const int port, const bazarish::Identity& key, c
     return call(port, method, target, signedHeaders(key, method, target, body), body);
 }
 
-Headers signedIn(const int webPort, const bazarish::Identity& key, int* status)
+Headers signedIn(const int webPort, const bazarish::Identity& key, int* status, const Headers& extra = {})
 {
     const http::ClientResponse state = call(webPort, "GET", "/ui/state");
     CHECK(state.status == kOk);
     const std::string challenge = bazarish::parseJson(state.body).at("challenge").get<std::string>();
     const nlohmann::json login
         = {{"challenge", challenge}, {"blob", bazarish::service::signLoginBlob(key, bazarish::nowSeconds(), challenge)}};
-    const http::ClientResponse in = call(webPort, "POST", "/ui/login", {}, login.dump());
+    const http::ClientResponse in = call(webPort, "POST", "/ui/login", extra, login.dump());
     *status = in.status;
     if (in.status != kOk) {
         return {};
@@ -192,6 +192,9 @@ try {
         std::make_shared<bazarish::server::LogRing>());
     first.start();
     signedIn(first.webPort(), stranger, &loginStatus);
+    CHECK(loginStatus == kUnauthorized);
+    const std::string firstToken = bazarish::readFileText(fresh.path() / bazarish::gateway::kLocalTokenFile);
+    signedIn(first.webPort(), stranger, &loginStatus, {{bazarish::gateway::kLocalHeader, firstToken}});
     CHECK(loginStatus == kOk);
     CHECK(bazarish::parseJson(bazarish::readFileText(freshConfig)).at("admin") == stranger.fingerprint());
     signedIn(first.webPort(), owner, &loginStatus);

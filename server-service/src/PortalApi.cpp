@@ -21,16 +21,17 @@
 
 #include <functional>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 using bazarish::server::clearCookie;
@@ -82,19 +83,25 @@ std::string groupedFingerprint(const std::string& fingerprint)
 }
 
 constexpr std::size_t kSizeTextBytes = 32;
+constexpr double kUnitStep = 1024.0;
+constexpr double kOneDecimalBelow = 10.0;
+constexpr std::array<std::string_view, 5> kSizeUnits = {"B", "KiB", "MiB", "GiB", "TiB"};
 
 std::string bytesHuman(const std::uint64_t bytes)
 {
-    const char* const units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
     double value = static_cast<double>(bytes);
     std::size_t unit = 0;
-    while (value >= 1024.0 && unit + 1 < std::size(units)) {
-        value /= 1024.0;
+    while (value >= kUnitStep && unit + 1 < kSizeUnits.size()) {
+        value /= kUnitStep;
         ++unit;
     }
-    char buffer[kSizeTextBytes];
-    std::snprintf(buffer, sizeof(buffer), value < 10.0 ? "%.1f %s" : "%.0f %s", value, units[unit]);
-    return buffer;
+    std::array<char, kSizeTextBytes> buffer{};
+    const int written = std::snprintf(buffer.data(), buffer.size(), value < kOneDecimalBelow ? "%.1f %.*s" : "%.0f %.*s",
+        value, static_cast<int>(kSizeUnits[unit].size()), kSizeUnits[unit].data());
+    if (written < 0 || static_cast<std::size_t>(written) >= buffer.size()) {
+        throw std::logic_error("a size does not fit its text");
+    }
+    return std::string(buffer.data(), static_cast<std::size_t>(written));
 }
 
 }  // namespace
@@ -112,6 +119,19 @@ PortalApi::PortalApi(PortalApiOptions options, GrantStore& grants)
               [settings = settings_]() { return settings->get().loginConsumer; }))
     , session_(options_.sessionSecret, kSessionTtlSeconds)
 {
+    if (!options_.userLocks || !options_.accountExists) {
+        throw std::invalid_argument("the portal registers accounts under their locks");
+    }
+}
+
+std::string PortalApi::signedIn(const std::string& user)
+{
+    const UserLocks::Held locked = options_.userLocks->hold(user);
+    if (!grants_.peekBan(user).has_value() && !options_.accountExists(user)
+        && !grants_.peekSubscription(user).has_value()) {
+        grants_.grantSubscription(user, settings().defaultQuotaBytes, nowSeconds());
+    }
+    return user;
 }
 
 PortalApi::~PortalApi() = default;
@@ -209,19 +229,13 @@ void PortalApi::setupWebRoutes()
 
     http_->get("/", filled([this, sessionUser](
                         const http::Request& request, http::Response& response) {
-        const std::string user = sessionUser(request);
-        if (!user.empty() && !grants_.peekBan(user).has_value()
-            && !grants_.peekSubscription(user).has_value()) {
-            grants_.grantSubscription(user, settings().defaultQuotaBytes,
-                nowSeconds());
-        }
-        sendHtml(response, homePage(request, user, std::string(), response));
+        sendHtml(response, homePage(request, sessionUser(request), std::string(), response));
     }));
 
     http_->post("/login", filled([this](const http::Request& request, http::Response& response) {
         try {
-            const std::string userId = login_.verify(request.param("challenge"),
-                request.param("blob"), nowSeconds());
+            const std::string userId = signedIn(login_.verify(request.param("challenge"),
+                request.param("blob"), nowSeconds()));
             setSessionCookie(response, session_.issue(userId, nowSeconds()));
             redirectTo(response, "/");
         } catch (const std::exception& error) {
@@ -240,7 +254,7 @@ void PortalApi::setupWebRoutes()
         if (claim.state == LoginMailbox::State::eSigned) {
             try {
                 setSessionCookie(
-                    response, session_.issue(login_.verify(claim.challenge, claim.blob, now), now));
+                    response, session_.issue(signedIn(login_.verify(claim.challenge, claim.blob, now)), now));
                 state = "signedIn";
             } catch (const std::exception& error) {
                 bazarish::log::debug("portal sign-in refused: {}", error.what());

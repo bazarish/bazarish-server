@@ -18,7 +18,9 @@ An alias belongs to `alias-resolver`, which is a service of its own.
   registration, whether it is proven in the portal or by a client calling
   `POST /v1/account/registration`. Moderated (`registration.requireApproval`):
   the account is created the same way and waits for an operator, which the client
-  learns as `ACCOUNT_PENDING_APPROVAL`. An account lives while its owner keeps a destination delegated here, and an idle one is swept
+  learns as `ACCOUNT_PENDING_APPROVAL`. The mode applies when an account first
+  registers: a later registration of it neither approves it nor lifts an
+  operator's hold. An account lives while its owner keeps a destination delegated here, and an idle one is swept
   after `registration.idleDeleteDays`.
 - **The user's own destination.** `POST /v1/account/i2p-dest` takes the offline
   transient that lets the messaging server operate the address and answers with

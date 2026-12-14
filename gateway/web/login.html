@@ -20,7 +20,9 @@
       <p class="view-title" id="title">Sign in</p>
       <div id="unclaimed" hidden>
         <p class="step-note" data-t="This gateway has no administrator. The key that signs this challenge becomes the administrator.">This gateway has no administrator. The key that signs this challenge becomes the administrator.</p>
-        <p class="step-note is-warning" data-t="Until then, anyone who opens this page can make the first sign-in.">Until then, anyone who opens this page can make the first sign-in.</p>
+        <p class="step-note is-warning" data-t="The first sign-in also needs the token from the manage.token file in the gateway's state directory.">The first sign-in also needs the token from the manage.token file in the gateway's state directory.</p>
+        <label class="field-label" for="token" data-t="Token">Token</label>
+        <input class="field" id="token" type="password" autocomplete="off">
         <p class="step-note" data-t="Sign this challenge with your Bazarish account key and paste the signature.">Sign this challenge with your Bazarish account key and paste the signature.</p>
       </div>
       <p class="step-note" id="signNote" hidden data-t="Sign this challenge with your Bazarish account key and paste the signature">Sign this challenge with your Bazarish account key and paste the signature</p>

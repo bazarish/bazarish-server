@@ -15,7 +15,14 @@
 namespace bazarish::server {
 
 class TlsPipe {
+    struct Impl;
+    struct Made {
+        explicit Made() = default;
+    };
+
 public:
+    TlsPipe(Made, std::unique_ptr<Impl> impl);
+
     static std::unique_ptr<TlsPipe> dial(const std::string& host, int port,
         const std::string& pin, std::chrono::seconds deadline,
         std::optional<std::reference_wrapper<const tls::Credential>> own = std::nullopt);
@@ -37,8 +44,6 @@ public:
     void whenEnded(std::function<void()> ended);
 
 private:
-    struct Impl;
-    explicit TlsPipe(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };
 

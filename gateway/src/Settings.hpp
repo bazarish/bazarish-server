@@ -57,7 +57,6 @@ struct Settings {
     // The one account that manages this gateway from the app or the web page; empty until claimed.
     std::string admin;
     std::string webHost;
-    // Unset: no web page.
     std::optional<int> webPort;
     std::int64_t sessionTtlSeconds = kSessionTtl.count();
     i2p::Privacy tunnelPrivacy = i2p::Privacy::eMinimal;

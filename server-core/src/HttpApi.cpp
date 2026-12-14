@@ -185,7 +185,12 @@ std::optional<bazarish::http::Response> HttpApi::admitted(
     if (caller.refused.has_value()) {
         return caller.refused;
     }
-    const std::optional<Revocation> revocation = options_.accountRevocation(caller.user);
+    std::optional<Revocation> revocation;
+    try {
+        revocation = options_.accountRevocation(caller.user);
+    } catch (const std::exception& error) {
+        return errorResponse(503, ErrorCode::eUpstreamUnavailable, error.what());
+    }
     if (!revocation.has_value()) {
         return errorResponse(404, ErrorCode::eAccountUnknown, "this server serves no such account");
     }
@@ -200,6 +205,7 @@ std::optional<bazarish::http::Response> HttpApi::admitted(
 
 HttpApi::~HttpApi()
 {
+    storage_.watchDevices({});
     stop();
     if (janitorThread_.joinable()) {
         janitorThread_.join();
@@ -446,7 +452,6 @@ void HttpApi::setupOpsRoutes()
             const std::string transient = body.value("transient", std::string());
             if (transient.empty()) {
                 options_.forgetI2pDest(user);
-                // Its held mail wait answers now: the next ask is refused, and the owner learns why.
                 wakeUser(user);
                 return jsonResponse({{"dest", ""}});
             }

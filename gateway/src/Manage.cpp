@@ -17,7 +17,9 @@
 #include <bazarish/PrivateFile.hpp>
 #include <bazarish/Clock.hpp>
 
+#include <array>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -39,6 +41,7 @@ constexpr int kStatusForbidden = 403;
 constexpr int kStatusNotFound = 404;
 constexpr int kStatusConflict = 409;
 constexpr int kStatusUnavailable = 503;
+constexpr std::array<std::string_view, 3> kLoopbackHosts = {"localhost", "127.0.0.1", "[::1]"};
 
 http::Response failure(const int status, const std::string& why)
 {
@@ -69,6 +72,7 @@ Manage::~Manage()
 
 std::string Manage::manageAddress() const
 {
+    const std::lock_guard<std::mutex> lock(mutex_);
     return address_;
 }
 
@@ -86,9 +90,9 @@ void Manage::claimLocked(const std::string& fingerprint)
     log::info("this gateway is now administered by {}", fingerprint);
 }
 
-std::string Manage::link(const std::string& tail) const
+std::string Manage::link(const std::string& address, const std::string& tail)
 {
-    return webLink(std::string(kGatewayAdminKind) + "d=" + address_ + tail);
+    return webLink(std::string(kGatewayAdminKind) + "d=" + address + tail);
 }
 
 nlohmann::json Manage::inviteMade(const std::int64_t now)
@@ -101,7 +105,7 @@ nlohmann::json Manage::inviteMade(const std::int64_t now)
     const std::string secret = toHex(randomBytes(kSecretBytes));
     const std::int64_t expiresAt = now + kAdminInviteSeconds;
     invites_.emplace(secret, expiresAt);
-    const std::string made = link("&i=" + secret);
+    const std::string made = link(address_, "&i=" + secret);
     return {{"link", made}, {"expiresAt", expiresAt}, {"qr", qr::svg(made)}};
 }
 
@@ -119,11 +123,15 @@ void Manage::join(const std::string& secret, const std::string& fingerprint, con
     claimLocked(fingerprint);
 }
 
-std::string Manage::signIn(const std::string& challenge, const std::string& blob, const std::int64_t now)
+std::string Manage::signIn(
+    const std::string& challenge, const std::string& blob, const bool local, const std::int64_t now)
 {
     const std::string fingerprint = challenges_.verify(challenge, blob, now);
     const std::lock_guard<std::mutex> lock(mutex_);
     if (admin_.empty()) {
+        if (!local) {
+            throw std::runtime_error("the first sign-in needs this host's token");
+        }
         claimLocked(fingerprint);
         return fingerprint;
     }
@@ -131,6 +139,11 @@ std::string Manage::signIn(const std::string& challenge, const std::string& blob
         throw std::runtime_error("that key is not the administrator of this gateway");
     }
     return fingerprint;
+}
+
+bool Manage::fromThisHost(const http::Request& request) const
+{
+    return !localToken_.empty() && request.header(kLocalHeader) == localToken_;
 }
 
 std::optional<std::string> Manage::admitted(const Face face, const http::Request& request)
@@ -189,7 +202,7 @@ void Manage::routes(http::Server& server, const Face face)
         if (in) {
             state["version"] = kBuildVersion;
             state["you"] = *in;
-            state["manageAddress"] = address_;
+            state["manageAddress"] = manageAddress();
         }
         return http::jsonResponse(state);
     });
@@ -198,7 +211,7 @@ void Manage::routes(http::Server& server, const Face face)
         return adminOnly(request, [this](const http::Request&) {
             nlohmann::json status = hooks_.status();
             status["link"] = hooks_.clientLink();
-            status["manageAddress"] = address_;
+            status["manageAddress"] = manageAddress();
             return http::jsonResponse(status);
         });
     });
@@ -249,7 +262,7 @@ void Manage::routes(http::Server& server, const Face face)
     }
 
     server.post("/ui/admin/invite", [this](const http::Request& request) {
-        if (localToken_.empty() || request.header(kLocalHeader) != localToken_) {
+        if (!fromThisHost(request)) {
             return failure(kStatusForbidden, "only this host makes an invite");
         }
         try {
@@ -261,7 +274,7 @@ void Manage::routes(http::Server& server, const Face face)
 
     server.get("/ui/device", [this, adminOnly](const http::Request& request) {
         return adminOnly(request, [this](const http::Request&) {
-            const std::string made = link({});
+            const std::string made = link(manageAddress(), {});
             return http::jsonResponse({{"link", made}, {"qr", qr::svg(made)}});
         });
     });
@@ -269,8 +282,8 @@ void Manage::routes(http::Server& server, const Face face)
     server.post("/ui/login", [this](const http::Request& request) {
         try {
             const nlohmann::json body = bazarish::parseJson(request.body);
-            const std::string fingerprint = signIn(
-                body.value("challenge", std::string()), body.value("blob", std::string()), nowSeconds());
+            const std::string fingerprint = signIn(body.value("challenge", std::string()),
+                body.value("blob", std::string()), fromThisHost(request), nowSeconds());
             http::Response response = http::jsonResponse({{"ok", true}});
             response.headers["Set-Cookie"] = std::string(kSessionCookie) + "="
                 + sessions_.issue(fingerprint, nowSeconds()) + "; Path=/; HttpOnly; SameSite=Strict";
@@ -337,6 +350,8 @@ void Manage::start()
     web.port = *options_.webPort;
     web.threads = 1;
     web.denyFraming = true;
+    web.hosts.assign(kLoopbackHosts.begin(), kLoopbackHosts.end());
+    web.hosts.push_back(options_.webHost);
     web_ = std::make_unique<http::Server>(web);
     routes(*web_, Face::eWeb);
     webLogs_ = std::make_unique<server::LogFeed>(*web_, "/ui/logs", logRing_,
@@ -358,8 +373,12 @@ void Manage::publish(i2p::Router& router, const i2p::Privacy privacy)
 {
     front_ = std::make_unique<server::I2pFront>(
         router, server::I2pFront::keysAt(options_.stateDir / kManageKeysFile), privacy, kManageLabel, managePort_);
-    address_ = front_->address();
-    log::info("managed at {}", address_);
+    const std::string address = front_->address();
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        address_ = address;
+    }
+    log::info("managed at {}", address);
 }
 
 void Manage::stop()

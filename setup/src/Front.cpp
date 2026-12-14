@@ -13,8 +13,12 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +50,27 @@ using ExtensionPtr = std::unique_ptr<X509_EXTENSION, Freer<&X509_EXTENSION_free>
 using BignumPtr = std::unique_ptr<BIGNUM, Freer<&BN_free>>;
 using BioPtr = std::unique_ptr<BIO, Freer<&BIO_free>>;
 
+class Descriptor {
+public:
+    explicit Descriptor(const int fd)
+        : fd_(fd)
+    {
+    }
+    ~Descriptor()
+    {
+        if (fd_ >= 0) {
+            ::close(fd_);
+        }
+    }
+    Descriptor(const Descriptor&) = delete;
+    Descriptor& operator=(const Descriptor&) = delete;
+
+    int get() const { return fd_; }
+
+private:
+    const int fd_;
+};
+
 constexpr char kCurve[] = "P-256";
 constexpr std::size_t kSerialBytes = 16;
 constexpr long kValidityDays = 3650;
@@ -59,7 +84,7 @@ constexpr char kCertificateName[] = "front.crt";
 constexpr char kKeyName[] = "front.key";
 constexpr char kSystemdRunning[] = "/run/systemd/system";
 constexpr char kOpenRcRunning[] = "/run/openrc";
-constexpr std::uintmax_t kMaxRequestBytes = 4096;
+constexpr std::size_t kMaxRequestBytes = 4096;
 
 std::string memoryText(BIO* const bio)
 {
@@ -140,11 +165,37 @@ void installSite(const fs::path& site, const std::string& text)
 // The gateway's user writes the request: root reads it only as a small file of its own, never through a link.
 std::string requestText(const fs::path& request)
 {
-    const fs::file_status status = fs::symlink_status(request);
-    if (!fs::is_regular_file(status) || fs::file_size(request) > kMaxRequestBytes) {
+    const Descriptor file(::open(request.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    if (file.get() < 0) {
+        throw std::system_error(errno, std::generic_category(), "cannot open the front request");
+    }
+    struct stat status {};
+    if (::fstat(file.get(), &status) != 0) {
+        throw std::system_error(errno, std::generic_category(), "cannot read the front request's status");
+    }
+    if (!S_ISREG(status.st_mode) || static_cast<std::uintmax_t>(status.st_size) > kMaxRequestBytes) {
         throw std::invalid_argument("the front request is not a small file of its own");
     }
-    return readFileText(request);
+    std::string text(kMaxRequestBytes + 1, '\0');
+    std::size_t got = 0;
+    while (got < text.size()) {
+        const ssize_t piece = ::read(file.get(), text.data() + got, text.size() - got);
+        if (piece < 0 && errno == EINTR) {
+            continue;
+        }
+        if (piece < 0) {
+            throw std::system_error(errno, std::generic_category(), "cannot read the front request");
+        }
+        if (piece == 0) {
+            break;
+        }
+        got += static_cast<std::size_t>(piece);
+    }
+    if (got > kMaxRequestBytes) {
+        throw std::invalid_argument("the front request is not a small file of its own");
+    }
+    text.resize(got);
+    return text;
 }
 
 std::string portSuffix(const int port)

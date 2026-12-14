@@ -97,6 +97,8 @@ public:
     void open(const Frame& frame, const i2p::OpenedTorrents& opened, bool picked);
     void refuse(const Frame& frame, Fault fault, const std::string& why);
     void answered(const Frame& frame) { exchange_->answered(frame); }
+    bool holdWaiting();
+    void releaseWaiting();
     std::optional<std::uint32_t> hostAt(const std::string& address) const;
     // The torrent's file when the host seeds it whole.
     std::optional<Bytes> seeds(std::uint32_t id, const i2p::TorrentHash& infoHash) const;
@@ -150,6 +152,7 @@ private:
     std::chrono::steady_clock::time_point soughtAt_{};
     // Counts control sockets, so states that went out on a closing one are sent again.
     std::uint64_t generation_ = 0;
+    std::size_t waiting_ = 0;
 };
 
 // Every session's torrents, their slow work on one thread and their states pushed on another.

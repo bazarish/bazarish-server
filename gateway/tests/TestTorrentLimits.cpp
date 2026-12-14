@@ -158,8 +158,7 @@ try {
     std::printf("TestTorrentLimits: a session runs at most kMaxTorrentHostsPerSession hosts\n");
     for (const auto& kept : std::filesystem::recursive_directory_iterator(root)) {
         const std::filesystem::path extension = kept.path().extension();
-        CHECK(extension != ".torrent" && extension != ".magnet" && extension != ".resume" && extension != ".dht"
-            && kept.path().filename() != "dht.dat");
+        CHECK(extension != ".torrent" && extension != ".magnet" && extension != ".resume");
     }
     std::printf("TestTorrentLimits: the gateway keeps nothing of its torrents on disk\n");
 

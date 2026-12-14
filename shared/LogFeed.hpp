@@ -19,7 +19,6 @@ inline constexpr std::size_t kLogLinesPerAnswer = 500;
 
 struct LogFeedState;
 
-// GET <path>?after=N answers the lines past N; with none yet it is held for one, up to the wait.
 class LogFeed {
 public:
     LogFeed(http::Server& ops, const std::string& path, std::shared_ptr<LogRing> ring,

@@ -39,6 +39,7 @@ public:
 private:
     void indexHandlesLocked(const Session& session);
     void forgetHandlesLocked(const Session& session);
+    void sweepLocked(std::int64_t now);
 
     mutable std::mutex mutex_;
     std::map<std::string, Session> sessions_;

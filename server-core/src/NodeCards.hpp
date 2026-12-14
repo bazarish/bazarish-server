@@ -29,6 +29,8 @@ class NodeCards {
 public:
     static constexpr std::chrono::seconds kTimeout{5};
     static constexpr std::int64_t kCacheSeconds = 60;
+    static constexpr std::int64_t kUnknownCacheSeconds = 10;
+    static constexpr std::size_t kMaxUnknownHeld = 4096;
 
     NodeCards(NodeAddress node, std::shared_ptr<const Identity> identity);
 
@@ -44,11 +46,13 @@ private:
     };
 
     std::optional<Held> held(const std::string& user);
+    void noteUnknownLocked(const std::string& user, std::int64_t now);
 
     NodeAddress node_;
     std::shared_ptr<const Identity> identity_;
     std::mutex mutex_;
     std::map<std::string, Held> cached_;
+    std::map<std::string, std::int64_t> unknown_;
 };
 
 }  // namespace bazarish::server

@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace bazarish::server {
@@ -59,6 +60,10 @@ std::optional<NodeCards::Held> NodeCards::held(const std::string& user)
         if (found != cached_.end() && now - found->second.fetchedAt < kCacheSeconds) {
             return found->second;
         }
+        const auto missing = unknown_.find(user);
+        if (missing != unknown_.end() && now - missing->second < kUnknownCacheSeconds) {
+            return std::nullopt;
+        }
     }
     http::ClientRequest lookup;
     lookup.method = "GET";
@@ -72,6 +77,8 @@ std::optional<NodeCards::Held> NodeCards::held(const std::string& user)
     options.writeTimeout = kTimeout;
     const http::ClientResponse answer = http::request(node_.host, node_.port, lookup, options);
     if (answer.status == kNotFound) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        noteUnknownLocked(user, now);
         return std::nullopt;
     }
     if (answer.status != kFound) {
@@ -89,14 +96,27 @@ std::optional<NodeCards::Held> NodeCards::held(const std::string& user)
     }
     fetched.revocation = verified.revocation;
     const std::lock_guard<std::mutex> lock(mutex_);
+    unknown_.erase(user);
     cached_[user] = fetched;
     return fetched;
+}
+
+void NodeCards::noteUnknownLocked(const std::string& user, const std::int64_t now)
+{
+    std::erase_if(unknown_, [now](const auto& held) { return now - held.second >= kUnknownCacheSeconds; });
+    if (unknown_.size() >= kMaxUnknownHeld && unknown_.count(user) == 0) {
+        const auto oldest = std::min_element(unknown_.begin(), unknown_.end(),
+            [](const auto& left, const auto& right) { return left.second < right.second; });
+        unknown_.erase(oldest);
+    }
+    unknown_[user] = now;
 }
 
 void NodeCards::forget(const std::string& user)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     cached_.erase(user);
+    unknown_.erase(user);
 }
 
 }  // namespace bazarish::server

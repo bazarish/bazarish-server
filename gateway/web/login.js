@@ -4,6 +4,7 @@
 const el = (id) => document.getElementById(id);
 
 let challenge = "";
+let claimed = true;
 
 async function start() {
     const state = await (await fetch("/ui/state")).json();
@@ -12,6 +13,7 @@ async function start() {
         return;
     }
     challenge = state.challenge;
+    claimed = state.claimed;
     el("challenge").textContent = challenge;
     el("unclaimed").hidden = state.claimed;
     el("signNote").hidden = !state.claimed;
@@ -21,9 +23,13 @@ async function start() {
 
 el("signIn").onclick = async () => {
     try {
+        const headers = {"Content-Type": "application/json"};
+        if (!claimed) {
+            headers["X-Bazarish-Local"] = el("token").value.trim();
+        }
         const answer = await fetch("/ui/login", {
             method: "POST",
-            headers: {"Content-Type": "application/json"},
+            headers,
             body: JSON.stringify({challenge, blob: el("blob").value.trim()}),
         });
         const parsed = await answer.json();

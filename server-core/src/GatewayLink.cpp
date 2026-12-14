@@ -25,6 +25,7 @@ namespace {
 
 constexpr std::chrono::seconds kHandshake{10};
 constexpr std::size_t kMaxPrefaceBytes = 4096;
+constexpr std::size_t kMaxHandlers = 64;
 
 void answer(TlsPipe& pipe, const bool ok)
 {
@@ -139,11 +140,18 @@ void GatewayLink::accept()
                 }
                 return;
             }
+            reap(false);
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (handlers_.size() >= kMaxHandlers) {
+                bazarish::log::warn("gateway link: {} callers already served; refusing one", kMaxHandlers);
+                boost::system::error_code ignored;
+                socket.close(ignored);
+                accept();
+                return;
+            }
             const int family = socket.local_endpoint().protocol().family();
             const int native = socket.release();
-            reap(false);
             auto done = std::make_shared<std::atomic<bool>>(false);
-            const std::lock_guard<std::mutex> lock(mutex_);
             handlers_.push_back({std::thread([this, family, native, done]() {
                 handle(family, native);
                 done->store(true);

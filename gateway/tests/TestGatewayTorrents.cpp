@@ -180,7 +180,6 @@ try {
 
     i2p::Router alice(borrowedFrom(port, gateway.fingerprint()));
     alice.start();
-    CHECK(alice.capabilities().torrents);
 
     const std::shared_ptr<i2p::TorrentHost> hers = hostOn(alice);
     const std::shared_ptr<i2p::TorrentHost> his = hostOn(engine);

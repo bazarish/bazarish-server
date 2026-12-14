@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -18,6 +19,8 @@ public:
     virtual std::size_t readSome(ByteBuffer buffer) = 0;
     virtual void writeAll(ByteView data) = 0;
     virtual void close() = 0;
+    // Runs once the far end answers, at once if it has; on whichever thread learns it.
+    virtual void whenAnswered(std::function<void()> handler) = 0;
 };
 
 struct DirectRoute {

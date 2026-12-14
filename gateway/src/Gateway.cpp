@@ -1807,6 +1807,10 @@ void Gateway::dial(const std::shared_ptr<Session>& session,
             out->send(answer);
         }
     }
+    entry->stream->whenAnswered([this, held = std::weak_ptr<Session>(session),
+                                    answeredOn = std::weak_ptr<StreamEntry>(entry)]() {
+        tellAnswered(held.lock(), answeredOn.lock());
+    });
     bool working = false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -1814,6 +1818,20 @@ void Gateway::dial(const std::shared_ptr<Session>& session,
     }
     if (!working) {
         endWithoutWorkers(session, entry, answerTo);
+    }
+}
+
+void Gateway::tellAnswered(const std::shared_ptr<Session>& session, const std::shared_ptr<StreamEntry>& entry)
+{
+    if (session == nullptr || entry == nullptr) {
+        return;
+    }
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!entry->running.load()) {
+        return;
+    }
+    if (const http::SocketPtr out = outletFor(*session, *entry)) {
+        out->send(encode(FrameType::eStreamAnswered, entry->id));
     }
 }
 
@@ -1897,6 +1915,7 @@ bool Gateway::meetLocally(const std::shared_ptr<Session>& session,
     to->localRoute.store(true);
     if (back) {
         back->send(answer);
+        back->send(encode(FrameType::eStreamAnswered, stream));
     }
     control->send(encodeJson(FrameType::eStreamInbound, there->id,
         {{"endpoint", to->id}, {"peer", from->publicBase64}}));

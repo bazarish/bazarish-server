@@ -135,6 +135,7 @@ private:
     std::shared_ptr<Session> sessionFor(const http::SocketPtr& socket) const;
     static http::SocketPtr laneOf(const Session& session, const StreamEntry& stream);
     static http::SocketPtr outletFor(const Session& session, const StreamEntry& stream);
+    void tellAnswered(const std::shared_ptr<Session>& session, const std::shared_ptr<StreamEntry>& entry);
     static http::SocketPtr answerOn(const Session& session, const http::SocketPtr& asked);
     void replayDone(const std::shared_ptr<Session>& session);
     void afterReplay(const std::shared_ptr<Session>& session);

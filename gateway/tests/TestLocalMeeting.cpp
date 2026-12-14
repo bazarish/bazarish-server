@@ -130,6 +130,7 @@ try {
     const std::unique_ptr<i2p::Stream> out
         = his->connect(host, std::chrono::seconds(kWaitSeconds));
     CHECK(out != nullptr);
+    CHECK(testutil::waitFor([&]() { return out->answered(); }));
     CHECK(testutil::waitFor([&]() {
         return routedLocally(bob, his->routingHost()) && routedLocally(alice, host);
     }));
@@ -214,6 +215,7 @@ try {
     const std::unique_ptr<i2p::Stream> card
         = link->connect(kServerDest, std::chrono::seconds(kWaitSeconds));
     CHECK(card != nullptr);
+    CHECK(testutil::waitFor([&]() { return card->answered(); }));
     CHECK(testutil::waitFor([&]() { return routedLocally(bob, link->routingHost()); }));
     card->close();
     link->stop();

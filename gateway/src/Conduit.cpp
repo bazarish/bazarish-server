@@ -28,6 +28,8 @@ public:
 
     void close() override { stream_->close(); }
 
+    void whenAnswered(std::function<void()> handler) override { stream_->whenAnswered(std::move(handler)); }
+
 private:
     std::unique_ptr<i2p::Stream> stream_;
 };
@@ -44,6 +46,9 @@ public:
     void writeAll(const ByteView data) override { pipe_->writeAll(data); }
 
     void close() override { pipe_->close(); }
+
+    // The handshake that opened the pipe was the far end's answer.
+    void whenAnswered(std::function<void()> handler) override { handler(); }
 
 private:
     std::unique_ptr<server::TlsPipe> pipe_;

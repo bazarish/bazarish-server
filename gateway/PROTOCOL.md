@@ -550,6 +550,7 @@ endpoint's identifier is the `ref` of its `endpoint-create`.
 | 0x24 | `stream-credit` | both | stream | u64 BE, the total consumed so far |
 | 0x25 | `stream-close` | both | stream | empty |
 | 0x26 | `stream-reset` | both | stream | `{"code": "..."}`, and from the gateway `"message"` with the cause |
+| 0x27 | `stream-answered` | gateway | stream | empty: the far end of a dialled stream has answered |
 | 0x30 | `raw-send` | client | endpoint | u16 BE host length, host, payload |
 | 0x31 | `raw-recv` | gateway | endpoint | payload |
 | 0x40 | `torrents-open` | client | host | `{"keys": "<i2p base64>", "dht": false, "trackers": ["<url>"]}`, answered `ok` with `{"host": "<b32>.b32.i2p", "dhtPort": n, "keys": "<i2p base64>"}`, `dhtPort` only with a DHT; `keys` optional: without them the gateway picks the destination, one opened ahead when the DHT is on and the trackers are the public four, and the answer carries its keys |
@@ -860,7 +861,17 @@ one fails the dial like any other unreachable destination. Everything above the 
 the bytes are the same ones the destination would have carried.
 
 The dial ends in `stream-opened`, or in `stream-reset` with `unreachable`,
-`timeout` or `refused`. A dial in flight when the socket drops keeps going: the
+`timeout` or `refused`.
+
+`stream-opened` says only that the gateway's I2P stream exists: I2P opens a
+stream before the far end has said anything. Once the far end answers - its
+router acknowledges what was sent, or bytes come back - the gateway sends
+`stream-answered` on the stream's socket, once. A stream over a server link or to
+another destination of the same gateway is answered as it opens, and the frame
+follows `stream-opened` at once. A client tells an attempt the far end never
+answered from one that broke after it did by this frame and by bytes received;
+data alone would miss a far end that took a whole message and closed before
+replying. A dial in flight when the socket drops keeps going: the
 deadline belongs to the session, not to the connection, and its answer goes out
 on the socket the session has when it is ready rather than the one that asked.
 

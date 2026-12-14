@@ -15,6 +15,7 @@ inline constexpr int kCoreOpsPort = 8428;
 inline constexpr int kFacadeOpsPort = 8429;
 inline constexpr int kGatewayOpsPort = 8439;
 inline constexpr int kGatewayPort = 8440;
+inline constexpr int kGatewayWebPort = 8441;
 inline constexpr int kPanelPort = 8460;
 
 }  // namespace bazarish::ports

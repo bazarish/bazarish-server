@@ -47,6 +47,11 @@ struct Peer {
 
 using Changed = std::set<Kind>;
 
+std::filesystem::path configOf(const Layout& layout, Kind kind);
+nlohmann::json configJson(const Layout& layout, Kind kind);
+// Hands the path to the layout's owner; a no-op when it names none.
+void own(const Layout& layout, const std::filesystem::path& path, bool recursive);
+
 bool installed(const Layout& layout, Kind kind);
 // Empty when the service has every link it needs to start.
 std::vector<std::string> missing(const Layout& layout, Kind kind);
@@ -64,6 +69,8 @@ Changed listenOn(const Layout& layout, Kind kind, const std::string& address);
 
 Changed setGatewayAddress(const Layout& layout, const std::string& address);
 std::string gatewayLink(const Layout& layout);
+// Frees the gateway for the next account an invite brings in.
+Changed resetGatewayAdmin(const Layout& layout);
 
 nlohmann::json status(const Layout& layout);
 

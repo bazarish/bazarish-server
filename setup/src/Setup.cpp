@@ -112,6 +112,8 @@ std::string urlOf(const Socket& socket)
     return kSecureScheme + host + ":" + std::to_string(socket.port);
 }
 
+}  // namespace
+
 fs::path configOf(const Layout& layout, const Kind kind)
 {
     return layout.configDir / (kindName(kind) + ".json");
@@ -122,10 +124,14 @@ nlohmann::json configJson(const Layout& layout, const Kind kind)
     return ConfigFile(configOf(layout, kind)).read();
 }
 
+namespace {
+
 nlohmann::json endpoint(const int port)
 {
     return {{"host", kLoopback}, {"port", port}};
 }
+
+}  // namespace
 
 void own(const Layout& layout, const fs::path& path, const bool recursive)
 {
@@ -148,6 +154,8 @@ void own(const Layout& layout, const fs::path& path, const bool recursive)
         }
     }
 }
+
+namespace {
 
 // Under a folder the service user owns: a link there could hand root's writes and chown elsewhere.
 void requireOwnFolder(const fs::path& path)
@@ -186,7 +194,7 @@ nlohmann::json freshConfig(const Layout& layout, const Kind kind)
         basePath += toHex(randomBytes(kBasePathBytes));
         return {{kListen, endpoint(ports::kGatewayPort)}, {"basePath", basePath}, {kState, state},
             {kOpsListen, endpoint(ports::kGatewayOpsPort)}, {kOperators, none},
-            {kOpsClients, none}};
+            {kOpsClients, none}, {"webListen", endpoint(ports::kGatewayWebPort)}};
     }
     }
     throw std::logic_error("a service kind without a config");
@@ -561,6 +569,13 @@ Changed setGatewayAddress(const Layout& layout, const std::string& address)
     }
     Edits edits(layout);
     edits.set(Kind::eGateway, {"publicAddress"}, gateway::publicAddressFrom(address));
+    return edits.done();
+}
+
+Changed resetGatewayAdmin(const Layout& layout)
+{
+    Edits edits(layout);
+    edits.set(Kind::eGateway, {"admin"}, "");
     return edits.done();
 }
 

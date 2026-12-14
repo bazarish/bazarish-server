@@ -49,8 +49,10 @@ section, stops it at start with an error that names the key.
 | `server` | The server-core this gateway is linked to: the `host` and `port` of its `gatewayListen` and the `pin` it presents. Every destination it serves is then reached without I2P. Written by the admin panel; left out, there is no link |
 | `direct` | The facades reached without I2P: `dest`, the `host` and `port` of the facade's `directListen`, and the `pin` it presents. Written by the admin panel |
 | `opsListen` | A TLS socket for the admin panel, answering only the keys in `opsClients`: health, settings and restart. Left out, there is no such socket, and the file is edited by hand |
-| `opsClients` | The keys allowed to open that socket: the panel prints its own. With `opsListen` set and this list empty, the gateway refuses to start |
+| `opsClients` | The keys allowed to open that socket: the panel prints its own. With this list empty the socket stays closed |
 | `operators` | Fingerprints allowed to use that socket |
+| `admin` | The fingerprint of the account that manages the gateway from the app. Written when an invite is taken; empty until then |
+| `webListen` | Host and port of the management page. Left out, there is none |
 | `logLevel`, `i2p.logLevel` | The daemon's log level (`error`, `warn`, `info` or `debug`; `info` unless given) and the router's (`none`, `error`, `warn`, `info` or `debug`; `none` unless given) |
 | `serverName` | The `Server` header on the 404 |
 | `notFound` | A file whose contents are that 404. Empty serves nginx's own page |
@@ -95,6 +97,35 @@ server {
     location / { proxy_pass https://cover.example; }
 }
 ```
+
+## Managed from the app
+
+The `bazarish-gateway` package installs nginx and certbot and makes the gateway
+an account's server in the Bazarish app. On install it prints a one-time link
+and QR code: the account that opens it within 10 minutes (Settings, External
+gateway, Add your own server) administers the gateway. One account does;
+`bazarish-setup gateway-invite` prints another link while none does, and
+`bazarish-setup gateway-admin-reset` forgets the administrator and prints one.
+
+The app reaches the gateway at its management address, a b33 whose keys are
+`state/manage.keys`, and signs every call with the account key. The same calls
+answer on the page at `webListen` (127.0.0.1 only; reach it over SSH), signed in
+with the account key; its QR code hands the management address to another
+device of that account, without an invite.
+
+From the app the administrator sets the front: a domain or IP address, a port,
+a self-signed or Let's Encrypt certificate or plain HTTP, and what any other path
+shows (a placeholder page, another site, or 404). Plain HTTP suits private networks
+and overlays such as Yggdrasil, where nothing needs the traffic to look like a web
+site; the channel inside is protected either way. An IPv6 address makes nginx
+listen on `[::]`. The gateway writes that request to
+`state/front.request`; `bazarish-gateway-front.path` runs
+`bazarish-setup front-apply` as root, which writes
+`/etc/nginx/conf.d/bazarish-gateway.conf`, gets the certificate, checks the
+config with `nginx -t`, reloads nginx and sets `publicAddress`. A refused request
+leaves the site that was there and is answered in `state/front.error`. The
+OpenRC packages have no path unit: run `bazarish-setup front-apply` there by
+hand.
 
 ## Giving someone the address
 

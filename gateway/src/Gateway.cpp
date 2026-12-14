@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "Gateway.hpp"
 
+#include <FrontSpec.hpp>
 #include <ServiceRoutes.hpp>
 #include <Health.hpp>
 #include <OpsSettings.hpp>
@@ -207,12 +208,8 @@ std::optional<http::Response> Gateway::operatorRefusal(const http::Request& requ
     return http::operatorRefusal(request, nowSeconds(), settings_.operators, operatorReplays_);
 }
 
-http::Response Gateway::health(const http::Request& request) const
+nlohmann::json Gateway::statusReport() const
 {
-    if (const std::optional<http::Response> refused = operatorRefusal(request);
-        refused.has_value()) {
-        return *refused;
-    }
     std::size_t sessions = 0;
     std::size_t endpoints = 0;
     std::size_t streams = 0;
@@ -230,6 +227,7 @@ http::Response Gateway::health(const http::Request& request) const
         }
     }
     const nlohmann::json extras = {
+        {"listen", server::hostPort(settings_.listenHost, settings_.listenPort)},
         {"sessions", sessions},
         {"destinations", endpoints},
         {"streams", streams},
@@ -239,8 +237,21 @@ http::Response Gateway::health(const http::Request& request) const
         {"dials", dials()},
         {"i2pd", i2p::routerVersion()},
     };
-    return {200, "application/json", {},
-        health::reportJson("gateway", kBuildVersion, startedAt_, nowSeconds(), extras.dump())};
+    return bazarish::parseJson(health::reportJson("gateway", kBuildVersion, startedAt_, nowSeconds(), extras.dump()));
+}
+
+nlohmann::json Gateway::routerReport() const
+{
+    return i2p::routerStatusJson(router_.status());
+}
+
+http::Response Gateway::health(const http::Request& request) const
+{
+    if (const std::optional<http::Response> refused = operatorRefusal(request);
+        refused.has_value()) {
+        return *refused;
+    }
+    return {200, "application/json", {}, statusReport().dump()};
 }
 
 http::Response Gateway::routerShown(const http::Request& request) const
@@ -249,7 +260,15 @@ http::Response Gateway::routerShown(const http::Request& request) const
         refused.has_value()) {
         return *refused;
     }
-    return {200, "application/json", {}, i2p::routerStatusJson(router_.status()).dump()};
+    return {200, "application/json", {}, routerReport().dump()};
+}
+
+nlohmann::json Gateway::settingsReport() const
+{
+    if (control_.configPath.empty()) {
+        throw std::runtime_error("this gateway was started without a config file to write to");
+    }
+    return editable(writtenSettings(control_.configPath), identity_.fingerprint());
 }
 
 http::Response Gateway::settingsShown(const http::Request& request) const
@@ -261,18 +280,13 @@ http::Response Gateway::settingsShown(const http::Request& request) const
     if (control_.configPath.empty()) {
         return opsRefusal(503, "this gateway was started without a config file to write to");
     }
-    return {200, "application/json", {}, editable(
-        writtenSettings(control_.configPath), identity_.fingerprint()).dump()};
+    return {200, "application/json", {}, settingsReport().dump()};
 }
 
-http::Response Gateway::settingsChanged(const http::Request& request)
+nlohmann::json Gateway::changeSettings(const nlohmann::json& body)
 {
-    if (const std::optional<http::Response> refused = operatorRefusal(request);
-        refused.has_value()) {
-        return *refused;
-    }
     if (control_.configPath.empty()) {
-        return opsRefusal(503, "this gateway was started without a config file to write to");
+        throw std::runtime_error("this gateway was started without a config file to write to");
     }
     std::vector<std::pair<std::vector<std::string>, nlohmann::json>> writes;
     std::optional<std::vector<DirectRoute>> direct;
@@ -280,7 +294,6 @@ http::Response Gateway::settingsChanged(const http::Request& request)
     std::optional<log::Level> logLevel;
     std::optional<i2p::I2pLogLevel> i2pLogLevel;
     try {
-        const nlohmann::json body = bazarish::parseJson(request.body);
         if (body.contains("logLevel")) {
             const std::string named = server::logLevelIn(body, {});
             logLevel = log::levelFromString(named);
@@ -320,7 +333,7 @@ http::Response Gateway::settingsChanged(const http::Request& request)
             writes.push_back({{"server"}, body.at("server")});
         }
     } catch (const std::exception& error) {
-        return opsRefusal(400, error.what());
+        throw std::invalid_argument(error.what());
     }
 
     ConfigFile file(control_.configPath);
@@ -344,8 +357,38 @@ http::Response Gateway::settingsChanged(const http::Request& request)
     if (i2pLogLevel.has_value()) {
         i2p::setI2pLogLevel(*i2pLogLevel);
     }
-    return {200, "application/json", {}, editable(
-        writtenSettings(control_.configPath), identity_.fingerprint()).dump()};
+    return settingsReport();
+}
+
+http::Response Gateway::settingsChanged(const http::Request& request)
+{
+    if (const std::optional<http::Response> refused = operatorRefusal(request);
+        refused.has_value()) {
+        return *refused;
+    }
+    try {
+        return {200, "application/json", {}, changeSettings(bazarish::parseJson(request.body)).dump()};
+    } catch (const std::invalid_argument& error) {
+        return opsRefusal(400, error.what());
+    } catch (const std::exception& error) {
+        return opsRefusal(503, error.what());
+    }
+}
+
+void Gateway::restartNow()
+{
+    if (!control_.requestRestart) {
+        throw std::runtime_error("this gateway cannot restart itself: it was started without a supervisor");
+    }
+    control_.requestRestart();
+}
+
+std::string Gateway::clientLinkNow() const
+{
+    if (control_.configPath.empty()) {
+        return clientLink(settings_, identity_.fingerprint());
+    }
+    return clientLink(Settings::from(ConfigView(ConfigFile(control_.configPath).read())), identity_.fingerprint());
 }
 
 http::Response Gateway::restart(const http::Request& request)
@@ -359,7 +402,7 @@ http::Response Gateway::restart(const http::Request& request)
                                " supervisor");
     }
     bazarish::log::info("restarting at the operator's request");
-    control_.requestRestart();
+    restartNow();
     return {200, "application/json", {}, R"({"restarting":true})"};
 }
 
@@ -434,6 +477,10 @@ void Gateway::bindOps()
     if (settings_.opsPort == 0) {
         return;
     }
+    if (settings_.opsClients.empty()) {
+        bazarish::log::info("no admin panel is linked: the ops socket stays closed");
+        return;
+    }
     const tls::Credential credential = tls::selfSigned(settings_.stateDir);
     http::Server::Options options;
     options.host = settings_.opsHost;
@@ -441,9 +488,6 @@ void Gateway::bindOps()
     options.threads = 1;
     options.certificate = credential.certificate.string();
     options.key = credential.key.string();
-    if (settings_.opsClients.empty()) {
-        throw std::runtime_error("the ops socket names no client pins (opsClients)");
-    }
     options.clientPins = settings_.opsClients;
     ops_ = std::make_unique<http::Server>(options);
     ops_->get("/healthz", [this](const http::Request& request) { return health(request); });

@@ -1,0 +1,8 @@
+[Unit]
+Description=Bazarish gateway front requests
+
+[Path]
+PathExists=/var/lib/bazarish/gateway/front.request
+
+[Install]
+WantedBy=multi-user.target

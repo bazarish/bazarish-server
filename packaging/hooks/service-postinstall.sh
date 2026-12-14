@@ -17,3 +17,9 @@ if isFirstInstall "$@"; then
 elif bazarish-setup ready "$kKind"; then
     restartIfEnabled "$kUnit"
 fi
+if [ "$kKind" = gateway ] && [ "$(initSystem)" = systemd ]; then
+    systemctl enable --now bazarish-gateway-front.path
+    if isFirstInstall "$@"; then
+        bazarish-setup gateway-invite
+    fi
+fi

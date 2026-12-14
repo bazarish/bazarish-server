@@ -41,6 +41,17 @@ constexpr int kWantedWatchPool = 4;
 constexpr int kWantedTorrentPool = 3;
 constexpr const char* kServerDest = "fkc4nkqn6k2bwrqsgbabnkyx4g5s2cp3nvnrdnkqxz4bzcbzrfaa.b32.i2p";
 
+bool listening(const int port)
+{
+    boost::asio::io_context io;
+    boost::asio::ip::tcp::socket socket(io);
+    boost::system::error_code error;
+    socket.connect(boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"),
+                       static_cast<unsigned short>(port)),
+        error);
+    return !error;
+}
+
 int unusedPort()
 {
     boost::asio::io_context io;
@@ -129,8 +140,10 @@ try {
     {
         Settings unpinned = settings;
         i2p::Router idle(i2p::offlineRouter(root / "i2p-unpinned"));
-        Gateway refused(unpinned, idle, OpsControl{configPath, []() {}, std::make_shared<server::LogRing>()});
-        CHECK_THROWS(refused.start());
+        Gateway unlinked(unpinned, idle, OpsControl{configPath, []() {}, std::make_shared<server::LogRing>()});
+        CHECK(unlinked.start() > 0);
+        CHECK(!listening(unpinned.opsPort));
+        unlinked.stop();
     }
     g_callerDir = root / "ops-caller";
     settings.opsClients = {tls::selfSigned(g_callerDir).pin};

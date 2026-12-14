@@ -1,0 +1,304 @@
+// Bazarish project (c) 2026
+#include "Front.hpp"
+
+#include <bazarish/Bytes.hpp>
+#include <bazarish/JsonRead.hpp>
+#include <bazarish/PrivateFile.hpp>
+
+#include <openssl/bn.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
+
+#include <sys/wait.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <system_error>
+
+namespace bazarish::setup {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+template <auto Free>
+struct Freer {
+    template <typename T>
+    void operator()(T* const handle) const
+    {
+        Free(handle);
+    }
+};
+
+using PkeyPtr = std::unique_ptr<EVP_PKEY, Freer<&EVP_PKEY_free>>;
+using X509Ptr = std::unique_ptr<X509, Freer<&X509_free>>;
+using NamePtr = std::unique_ptr<X509_NAME, Freer<&X509_NAME_free>>;
+using ExtensionPtr = std::unique_ptr<X509_EXTENSION, Freer<&X509_EXTENSION_free>>;
+using BignumPtr = std::unique_ptr<BIGNUM, Freer<&BN_free>>;
+using BioPtr = std::unique_ptr<BIO, Freer<&BIO_free>>;
+
+constexpr char kCurve[] = "P-256";
+constexpr std::size_t kSerialBytes = 16;
+constexpr long kValidityDays = 3650;
+constexpr long kSecondsPerDay = 24 * 60 * 60;
+// X509_set_version takes the version number less one: 2 is v3.
+constexpr long kVersionV3 = 2;
+constexpr int kHttpPort = 80;
+constexpr int kDefaultHttpsPort = 443;
+constexpr int kStreamSeconds = 3600;
+constexpr char kCertificateName[] = "front.crt";
+constexpr char kKeyName[] = "front.key";
+constexpr char kSystemdRunning[] = "/run/systemd/system";
+constexpr char kOpenRcRunning[] = "/run/openrc";
+constexpr char kRequestName[] = "front.request";
+constexpr char kAppliedName[] = "front.json";
+constexpr char kErrorName[] = "front.error";
+constexpr std::uintmax_t kMaxRequestBytes = 4096;
+
+std::string memoryText(BIO* const bio)
+{
+    char* data = nullptr;
+    const long length = BIO_get_mem_data(bio, &data);
+    if (length <= 0 || data == nullptr) {
+        throw std::runtime_error("front: the PEM came out empty");
+    }
+    return std::string(data, static_cast<std::size_t>(length));
+}
+
+void addExtension(X509* const certificate, const int nid, const std::string& value)
+{
+    X509V3_CTX context;
+    X509V3_set_ctx_nodb(&context);
+    X509V3_set_ctx(&context, certificate, certificate, nullptr, nullptr, 0);
+    const ExtensionPtr extension(X509V3_EXT_conf_nid(nullptr, &context, nid, value.c_str()));
+    if (!extension || X509_add_ext(certificate, extension.get(), -1) != 1) {
+        throw std::runtime_error("front: cannot add a certificate extension");
+    }
+}
+
+int run(const std::string& command)
+{
+    const int status = std::system(command.c_str());
+    if (status == -1 || !WIFEXITED(status)) {
+        throw std::runtime_error("cannot run " + command);
+    }
+    return WEXITSTATUS(status);
+}
+
+void runOrThrow(const std::string& command, const std::string& why)
+{
+    if (run(command) != 0) {
+        throw std::runtime_error(why);
+    }
+}
+
+void reloadNginx()
+{
+    if (fs::exists(kSystemdRunning)) {
+        runOrThrow("systemctl reload-or-restart nginx", "nginx did not reload: journalctl -u nginx");
+    } else if (fs::exists(kOpenRcRunning)) {
+        runOrThrow("rc-service nginx reload", "nginx did not reload: /var/log/nginx/error.log");
+    } else {
+        runOrThrow("nginx -s reload", "nginx did not reload: /var/log/nginx/error.log");
+    }
+}
+
+std::optional<std::string> siteText(const fs::path& site)
+{
+    if (!fs::exists(site)) {
+        return std::nullopt;
+    }
+    return readFileText(site);
+}
+
+void putSite(const fs::path& site, const std::optional<std::string>& text)
+{
+    if (!text.has_value()) {
+        fs::remove(site);
+        return;
+    }
+    fs::create_directories(site.parent_path());
+    writeFileAtomic(site, *text, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read
+            | fs::perms::others_read);
+}
+
+void installSite(const fs::path& site, const std::string& text)
+{
+    putSite(site, text);
+    if (run("nginx -t -q") != 0) {
+        throw std::runtime_error("nginx refused the front's site: nginx -t");
+    }
+    reloadNginx();
+}
+
+// The gateway's user writes the request: root reads it only as a small file of its own, never through a link.
+std::string requestText(const fs::path& request)
+{
+    const fs::file_status status = fs::symlink_status(request);
+    if (!fs::is_regular_file(status) || fs::file_size(request) > kMaxRequestBytes) {
+        throw std::invalid_argument("the front request is not a small file of its own");
+    }
+    return readFileText(request);
+}
+
+std::string portSuffix(const int port)
+{
+    return port == kDefaultHttpsPort ? std::string() : ":" + std::to_string(port);
+}
+
+std::string coverBlock(const server::FrontSpec& spec, const FrontPaths& paths)
+{
+    switch (spec.cover) {
+    case server::FrontCover::eStub:
+        return "    location / {\n        root " + paths.coverRoot.string() + ";\n        index index.html;\n    }\n";
+    case server::FrontCover::eProxy:
+        return "    location / {\n        proxy_pass " + spec.proxyTo
+            + ";\n        proxy_ssl_server_name on;\n    }\n";
+    case server::FrontCover::eNotFound:
+        return "    location / {\n        return 404;\n    }\n";
+    }
+    throw std::logic_error("a front cover without a site");
+}
+
+void answer(const Layout& layout, const fs::path& state, const char* const name, const std::string& text)
+{
+    const fs::path path = state / name;
+    writeFileAtomic(path, text);
+    own(layout, path, false);
+}
+
+void dropFile(const fs::path& path)
+{
+    std::error_code ignored;
+    fs::remove(path, ignored);
+}
+
+}  // namespace
+
+std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
+    const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
+{
+    if (certificate.has_value() == (spec.tls == server::FrontTls::eNone)) {
+        throw std::logic_error("a front's certificate goes with TLS and only with it");
+    }
+    std::string site = "map $http_upgrade $bazarish_upgrade {\n    default upgrade;\n    \"\" close;\n}\n\n";
+    if (spec.tls == server::FrontTls::eLetsEncrypt) {
+        site += "server {\n    listen " + std::to_string(kHttpPort) + ";\n    server_name " + spec.name
+            + ";\n    location /.well-known/acme-challenge/ {\n        root " + paths.acmeRoot.string()
+            + ";\n    }\n    location / {\n        return 301 https://" + spec.name + portSuffix(spec.port)
+            + "$request_uri;\n    }\n}\n\n";
+    }
+    const std::string ssl = certificate.has_value() ? " ssl" : "";
+    const std::string listen = server::isIpv6Literal(spec.name) ? "[::]:" + std::to_string(spec.port)
+                                                                 : std::to_string(spec.port);
+    site += "server {\n    listen " + listen + ssl + ";\n    server_name " + spec.name + ";\n";
+    if (certificate.has_value()) {
+        site += "    ssl_certificate " + certificate->certificate.string() + ";\n    ssl_certificate_key "
+            + certificate->key.string() + ";\n    ssl_protocols TLSv1.2 TLSv1.3;\n";
+    }
+    site += "\n    location = " + basePath + " {\n        proxy_pass http://" + gateway
+        + ";\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n"
+          "        proxy_set_header Connection $bazarish_upgrade;\n        proxy_read_timeout "
+        + std::to_string(kStreamSeconds) + "s;\n    }\n\n" + coverBlock(spec, paths) + "}\n";
+    return site;
+}
+
+FrontCertificate frontSelfSigned(const fs::path& directory, const server::FrontSpec& spec)
+{
+    const PkeyPtr key(EVP_EC_gen(kCurve));
+    if (!key) {
+        throw std::runtime_error("front: cannot make a P-256 key");
+    }
+    const X509Ptr certificate(X509_new());
+    if (!certificate || X509_set_version(certificate.get(), kVersionV3) != 1) {
+        throw std::runtime_error("front: cannot make a certificate");
+    }
+    const Bytes serial = randomBytes(kSerialBytes);
+    const BignumPtr number(BN_bin2bn(serial.data(), static_cast<int>(serial.size()), nullptr));
+    if (!number || BN_to_ASN1_INTEGER(number.get(), X509_get_serialNumber(certificate.get())) == nullptr) {
+        throw std::runtime_error("front: cannot set the certificate serial");
+    }
+    if (X509_gmtime_adj(X509_getm_notBefore(certificate.get()), 0) == nullptr
+        || X509_gmtime_adj(X509_getm_notAfter(certificate.get()), kValidityDays * kSecondsPerDay) == nullptr) {
+        throw std::runtime_error("front: cannot set the certificate validity");
+    }
+    const NamePtr name(X509_NAME_new());
+    if (!name
+        || X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC,
+               reinterpret_cast<const unsigned char*>(spec.name.c_str()), -1, -1, 0)
+            != 1
+        || X509_set_subject_name(certificate.get(), name.get()) != 1
+        || X509_set_issuer_name(certificate.get(), name.get()) != 1
+        || X509_set_pubkey(certificate.get(), key.get()) != 1) {
+        throw std::runtime_error("front: cannot fill the certificate");
+    }
+    addExtension(certificate.get(), NID_subject_alt_name,
+        (server::isIpLiteral(spec.name) ? "IP:" : "DNS:") + spec.name);
+    if (X509_sign(certificate.get(), key.get(), EVP_sha256()) == 0) {
+        throw std::runtime_error("front: cannot sign the certificate");
+    }
+    const BioPtr certificatePem(BIO_new(BIO_s_mem()));
+    const BioPtr keyPem(BIO_new(BIO_s_mem()));
+    if (!certificatePem || !keyPem || PEM_write_bio_X509(certificatePem.get(), certificate.get()) != 1
+        || PEM_write_bio_PrivateKey(keyPem.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) != 1) {
+        throw std::runtime_error("front: cannot write the certificate");
+    }
+    fs::create_directories(directory);
+    const FrontCertificate made{directory / kCertificateName, directory / kKeyName};
+    writeFileAtomic(made.certificate, memoryText(certificatePem.get()));
+    writePrivateFile(made.key, memoryText(keyPem.get()));
+    return made;
+}
+
+void frontApply(const Layout& layout, const FrontPaths& paths)
+{
+    const nlohmann::json gateway = configJson(layout, Kind::eGateway);
+    const fs::path state = gateway.at("state").get<std::string>();
+    const fs::path request = state / kRequestName;
+    if (!fs::exists(fs::symlink_status(request))) {
+        return;
+    }
+    const std::optional<std::string> before = siteText(paths.site);
+    try {
+        const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request)));
+        const std::string basePath = gateway.at("basePath").get<std::string>();
+        const std::string upstream = server::hostPort(
+            gateway.at("listen").at("host").get<std::string>(), gateway.at("listen").at("port").get<int>());
+        const std::optional<FrontCertificate> interim = spec.tls == server::FrontTls::eNone
+            ? std::nullopt
+            : std::optional<FrontCertificate>(frontSelfSigned(paths.tlsDir, spec));
+        installSite(paths.site, nginxSite(spec, basePath, upstream, interim, paths));
+        if (spec.tls == server::FrontTls::eLetsEncrypt) {
+            fs::create_directories(paths.acmeRoot);
+            runOrThrow("certbot certonly --webroot -w " + paths.acmeRoot.string() + " -d " + spec.name
+                    + " --non-interactive --agree-tos --register-unsafely-without-email --key-type ecdsa"
+                      " --keep-until-expiring --deploy-hook 'nginx -s reload'",
+                "Let's Encrypt gave no certificate for " + spec.name
+                    + ": its DNS must point here and port 80 be open (/var/log/letsencrypt)");
+            const fs::path live = paths.letsEncryptLive / spec.name;
+            installSite(paths.site,
+                nginxSite(spec, basePath, upstream, FrontCertificate{live / "fullchain.pem", live / "privkey.pem"},
+                    paths));
+        }
+        setGatewayAddress(layout, server::frontAddress(spec));
+        answer(layout, state, kAppliedName, server::frontSpecJson(spec).dump());
+        dropFile(state / kErrorName);
+        std::printf("the front is %s\n", server::frontAddress(spec).c_str());
+    } catch (const std::exception& error) {
+        if (siteText(paths.site) != before) {
+            putSite(paths.site, before);
+            reloadNginx();
+        }
+        answer(layout, state, kErrorName, error.what());
+        std::fprintf(stderr, "bazarish-setup: %s\n", error.what());
+    }
+    dropFile(request);
+}
+
+}  // namespace bazarish::setup

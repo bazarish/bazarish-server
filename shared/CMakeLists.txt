@@ -2,7 +2,9 @@
 add_library(bazarish_server_shared STATIC
     CommandLine.cpp
     EventGate.cpp
+    FrontSpec.cpp
     Health.cpp
+    I2pFront.cpp
     LogFeed.cpp
     LogRing.cpp
     LoginRelay.cpp
@@ -22,7 +24,7 @@ target_include_directories(bazarish_server_shared PUBLIC ${CMAKE_CURRENT_SOURCE_
 target_link_libraries(bazarish_server_shared PUBLIC bazarish_common)
 target_compile_options(bazarish_server_shared PRIVATE -Wall -Wextra -Werror)
 
-add_library(bazarish_server_qr STATIC QrSvg.cpp SignInScan.cpp)
+add_library(bazarish_server_qr STATIC QrSvg.cpp QrText.cpp SignInScan.cpp)
 target_include_directories(bazarish_server_qr PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_library(QRENCODE_LIBRARY NAMES qrencode REQUIRED)
 find_path(QRENCODE_INCLUDE_DIR NAMES qrencode.h REQUIRED)
@@ -43,6 +45,7 @@ endfunction()
 
 bazarish_server_test(TestCommandLine bazarish_server_shared TestCommandLine.cpp)
 bazarish_server_test(TestRestart bazarish_server_shared TestRestart.cpp)
+bazarish_server_test(TestFrontSpec bazarish_server_shared TestFrontSpec.cpp)
 bazarish_server_test(TestHealth bazarish_server_shared TestHealth.cpp)
 bazarish_server_test(TestRateLimiter bazarish_server_shared TestRateLimiter.cpp)
 bazarish_server_test(TestTlsPipe bazarish_server_shared TestTlsPipe.cpp)

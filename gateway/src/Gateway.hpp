@@ -60,6 +60,15 @@ public:
     std::size_t decoys() const { return decoys_.load(); }
     std::string fingerprint() const { return identity_.fingerprint(); }
     std::size_t pooled() const;
+
+    nlohmann::json statusReport() const;
+    nlohmann::json routerReport() const;
+    nlohmann::json settingsReport() const;
+    // Throws std::invalid_argument for a body it does not take.
+    nlohmann::json changeSettings(const nlohmann::json& body);
+    void restartNow();
+    // Read from the file each time: the front's address is written there while the gateway runs.
+    std::string clientLinkNow() const;
     void lapseDelegations(std::int64_t now);
 
 private:

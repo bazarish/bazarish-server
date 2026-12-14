@@ -1,0 +1,99 @@
+// Bazarish project (c) 2026
+#include "Front.hpp"
+#include "TestUtil.hpp"
+
+#include <bazarish/PrivateFile.hpp>
+
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace {
+
+namespace fs = std::filesystem;
+using bazarish::server::FrontCover;
+using bazarish::server::FrontSpec;
+using bazarish::server::FrontTls;
+
+constexpr char kGateway[] = "127.0.0.1:8440";
+constexpr int kOtherPort = 8443;
+constexpr char kBasePath[] = "/0011aabb";
+
+bool has(const std::string& text, const std::string& part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+const bazarish::setup::FrontPaths kPaths{"/etc/nginx/conf.d/bazarish-gateway.conf", "/etc/bazarish/front",
+    "/var/lib/bazarish-front/acme", "/usr/share/bazarish-gateway/cover", "/etc/letsencrypt/live"};
+const bazarish::setup::FrontCertificate kCertificate{"/etc/bazarish/front/front.crt", "/etc/bazarish/front/front.key"};
+
+bool namesSubject(const fs::path& certificate, const std::string& expected)
+{
+    const std::string pem = bazarish::readFileText(certificate);
+    const std::unique_ptr<BIO, decltype(&BIO_free)> bio(
+        BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())), &BIO_free);
+    CHECK(bio != nullptr);
+    const std::unique_ptr<X509, decltype(&X509_free)> parsed(
+        PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr), &X509_free);
+    CHECK(parsed != nullptr);
+    const EVP_PKEY* const key = X509_get0_pubkey(parsed.get());
+    CHECK(key != nullptr && EVP_PKEY_is_a(key, "EC") == 1);
+    const bool ip = X509_check_ip_asc(parsed.get(), expected.c_str(), 0) == 1;
+    const bool host = X509_check_host(parsed.get(), expected.c_str(), expected.size(), 0, nullptr) == 1;
+    return ip || host;
+}
+
+}  // namespace
+
+int main()
+try {
+    const FrontSpec stub{"gw.example.org", 443, FrontTls::eSelfSigned, FrontCover::eStub, {}};
+    const std::string stubSite = bazarish::setup::nginxSite(stub, kBasePath, kGateway, kCertificate, kPaths);
+    CHECK(has(stubSite, "listen 443 ssl;"));
+    CHECK(has(stubSite, "location = /0011aabb {"));
+    CHECK(has(stubSite, "proxy_pass http://127.0.0.1:8440;"));
+    CHECK(has(stubSite, "root /usr/share/bazarish-gateway/cover;"));
+    CHECK(has(stubSite, "ssl_certificate /etc/bazarish/front/front.crt;"));
+    CHECK(!has(stubSite, "listen 80;"));
+
+    const FrontSpec encrypted{
+        "gw.example.org", kOtherPort, FrontTls::eLetsEncrypt, FrontCover::eProxy, "https://example.com/"};
+    const std::string encryptedSite
+        = bazarish::setup::nginxSite(encrypted, kBasePath, kGateway, kCertificate, kPaths);
+    CHECK(has(encryptedSite, "listen 80;"));
+    CHECK(has(encryptedSite, "root /var/lib/bazarish-front/acme;"));
+    CHECK(has(encryptedSite, "return 301 https://gw.example.org:8443$request_uri;"));
+    CHECK(has(encryptedSite, "proxy_pass https://example.com/;"));
+
+    const FrontSpec hidden{"203.0.113.7", 443, FrontTls::eSelfSigned, FrontCover::eNotFound, {}};
+    CHECK(has(bazarish::setup::nginxSite(hidden, kBasePath, kGateway, kCertificate, kPaths), "return 404;"));
+
+    const FrontSpec overlay{"200:1234::5", 8765, FrontTls::eNone, FrontCover::eStub, {}};
+    const std::string overlaySite = bazarish::setup::nginxSite(overlay, kBasePath, kGateway, std::nullopt, kPaths);
+    CHECK(has(overlaySite, "listen [::]:8765;"));
+    CHECK(!has(overlaySite, "ssl"));
+    CHECK(has(overlaySite, "proxy_pass http://127.0.0.1:8440;"));
+    CHECK_THROWS(bazarish::setup::nginxSite(overlay, kBasePath, kGateway, kCertificate, kPaths));
+    CHECK_THROWS(bazarish::setup::nginxSite(stub, kBasePath, kGateway, std::nullopt, kPaths));
+    CHECK(has(bazarish::setup::nginxSite(stub, kBasePath, "[::1]:8440", kCertificate, kPaths),
+        "proxy_pass http://[::1]:8440;"));
+
+    const testutil::ScratchDir scratch("front");
+    const bazarish::setup::FrontCertificate named = bazarish::setup::frontSelfSigned(scratch.path() / "dns", stub);
+    CHECK(namesSubject(named.certificate, "gw.example.org"));
+    CHECK((fs::status(named.key).permissions() & fs::perms::others_read) == fs::perms::none);
+    const bazarish::setup::FrontCertificate byIp = bazarish::setup::frontSelfSigned(scratch.path() / "ip", hidden);
+    CHECK(namesSubject(byIp.certificate, "203.0.113.7"));
+    CHECK(!namesSubject(byIp.certificate, "gw.example.org"));
+
+    std::printf("TestFront: all checks passed\n");
+    return 0;
+} catch (...) {
+    return testutil::failed();
+}

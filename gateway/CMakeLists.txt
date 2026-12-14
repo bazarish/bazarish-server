@@ -30,13 +30,14 @@ add_library(bazarish_gateway_lib STATIC
     src/DestinationPool.cpp
     src/Gateway.cpp
     src/LocalCopy.cpp
+    src/Manage.cpp
     src/Torrents.cpp
     src/Settings.cpp
     src/Sessions.cpp
 )
 bazarish_stamp_version(bazarish_gateway_lib)
 target_include_directories(bazarish_gateway_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(bazarish_gateway_lib PUBLIC Bazarish::Common Threads::Threads bazarish_server_shared)
+target_link_libraries(bazarish_gateway_lib PUBLIC Bazarish::Common Threads::Threads bazarish_server_shared bazarish_server_qr)
 target_compile_options(bazarish_gateway_lib PRIVATE -Wall -Wextra -Werror)
 
 add_executable(bazarish-gateway src/Main.cpp)
@@ -49,6 +50,7 @@ bazarish_server_test(TestControlChurn bazarish_gateway_lib)
 bazarish_server_test(TestDecoyBurst bazarish_gateway_lib)
 bazarish_server_test(TestIdleStatus bazarish_gateway_lib)
 bazarish_server_test(TestGateway bazarish_gateway_lib)
+bazarish_server_test(TestManage bazarish_gateway_lib)
 bazarish_server_test(TestGatewayClient bazarish_gateway_lib)
 bazarish_server_test(TestLocalMeeting bazarish_gateway_lib)
 bazarish_server_test(TestGatewayTorrents bazarish_gateway_lib)

@@ -1,4 +1,5 @@
 // Bazarish project (c) 2026
+#include "Front.hpp"
 #include "Setup.hpp"
 
 #include <ServicePorts.hpp>
@@ -27,6 +28,11 @@ constexpr const char* kOpenRcRunning = "/run/openrc";
 constexpr const char* kOpenRcBootLevel = "/etc/runlevels/default/";
 constexpr const char* kServiceUser = "bazarish";
 constexpr int kNotReady = 1;
+constexpr const char* kGatewayProgram = "/usr/lib/bazarish-gateway/bazarish-gateway";
+constexpr const char* kFrontSite = "/etc/nginx/conf.d/bazarish-gateway.conf";
+constexpr const char* kAcmeRoot = "/var/lib/bazarish-front/acme";
+constexpr const char* kCoverRoot = "/usr/share/bazarish-gateway/cover";
+constexpr const char* kLetsEncryptLive = "/etc/letsencrypt/live";
 constexpr int kFailed = 1;
 constexpr int kUsage = 2;
 constexpr int kJsonIndent = 2;
@@ -42,6 +48,9 @@ void printUsage()
         "       bazarish-setup join <token>\n"
         "       bazarish-setup listen <service> <address>\n"
         "       bazarish-setup gateway-link [<public address>]\n"
+        "       bazarish-setup gateway-invite\n"
+        "       bazarish-setup gateway-admin-reset\n"
+        "       bazarish-setup front-apply\n"
         "\n"
         "<service> is server-core, server-service, facade, admin-panel or gateway.\n"
         "\n"
@@ -56,6 +65,12 @@ void printUsage()
         "listen        moves the sockets other hosts reach onto this address.\n"
         "gateway-link  prints the link clients take for this gateway, after setting\n"
         "              its public address when one is given.\n"
+        "gateway-invite  prints a one-time link that makes the account opening it\n"
+        "              in the Bazarish app the gateway's administrator.\n"
+        "gateway-admin-reset  forgets the gateway's administrator and prints an invite\n"
+        "              for the next one.\n"
+        "front-apply   makes the gateway's requested TLS front the nginx site; run\n"
+        "              by bazarish-gateway-front.path when the gateway asks.\n"
         "\n"
         "A changed service whose unit is enabled is restarted.\n",
         kConfigDir, kStateDir);
@@ -137,10 +152,8 @@ void tellInstalled(const setup::Kind kind)
             bazarish::ports::kPanelPort);
     }
     if (kind == setup::Kind::eGateway) {
-        std::printf("The gateway listens on 127.0.0.1:%d. Put a TLS front before it\n"
-                    "(/usr/share/doc/bazarish-gateway/README.md), then:\n"
-                    "    bazarish-setup gateway-link https://<the front's name>\n",
-            bazarish::ports::kGatewayPort);
+        std::printf("The gateway is managed from the Bazarish app. Once it runs:\n"
+                    "    bazarish-setup gateway-invite\n");
     }
 }
 
@@ -225,6 +238,22 @@ int dispatch(const std::vector<std::string>& args)
             restart(layout, setup::setGatewayAddress(layout, args.at(1)));
         }
         std::printf("%s\n", setup::gatewayLink(layout).c_str());
+        return 0;
+    }
+    if (command == "gateway-invite" && args.size() == 1) {
+        return run(std::string(kGatewayProgram) + " --config " + setup::configOf(layout, setup::Kind::eGateway).string()
+            + " --invite");
+    }
+    if (command == "gateway-admin-reset" && args.size() == 1) {
+        const setup::Changed changed = setup::resetGatewayAdmin(layout);
+        restart(layout, changed);
+        std::printf("The gateway has no administrator now.\n");
+        return run(std::string(kGatewayProgram) + " --config " + setup::configOf(layout, setup::Kind::eGateway).string()
+            + " --invite");
+    }
+    if (command == "front-apply" && args.size() == 1) {
+        setup::frontApply(layout,
+            setup::FrontPaths{kFrontSite, std::string(kConfigDir) + "/front", kAcmeRoot, kCoverRoot, kLetsEncryptLive});
         return 0;
     }
     printUsage();

@@ -36,15 +36,10 @@ Layout layoutUnder(const fs::path& root)
     return {root / "etc", root / "state", "/assets/panel", "/assets/portal", ""};
 }
 
-nlohmann::json configOf(const Layout& layout, const Kind kind)
-{
-    return bazarish::ConfigFile(layout.configDir / (bazarish::setup::kindName(kind) + ".json"))
-        .read();
-}
 
 std::string stateOf(const Layout& layout, const Kind kind)
 {
-    return configOf(layout, kind).at("state").get<std::string>();
+    return bazarish::setup::configJson(layout, kind).at("state").get<std::string>();
 }
 
 std::string pinOf(const Layout& layout, const Kind kind)
@@ -95,11 +90,11 @@ bazarish::setup::Peer peerOf(const std::string& token)
 
 void checkAllLinked(const Layout& layout)
 {
-    const nlohmann::json core = configOf(layout, Kind::eServerCore);
-    const nlohmann::json service = configOf(layout, Kind::eServerService);
-    const nlohmann::json facade = configOf(layout, Kind::eFacade);
-    const nlohmann::json panel = configOf(layout, Kind::eAdminPanel);
-    const nlohmann::json gateway = configOf(layout, Kind::eGateway);
+    const nlohmann::json core = bazarish::setup::configJson(layout, Kind::eServerCore);
+    const nlohmann::json service = bazarish::setup::configJson(layout, Kind::eServerService);
+    const nlohmann::json facade = bazarish::setup::configJson(layout, Kind::eFacade);
+    const nlohmann::json panel = bazarish::setup::configJson(layout, Kind::eAdminPanel);
+    const nlohmann::json gateway = bazarish::setup::configJson(layout, Kind::eGateway);
     const std::string corePin = pinOf(layout, Kind::eServerCore);
     const std::string servicePin = pinOf(layout, Kind::eServerService);
     const std::string panelPin = pinOf(layout, Kind::eAdminPanel);
@@ -133,7 +128,7 @@ void checkAllLinked(const Layout& layout)
         const nlohmann::json entry = entryOf(panel, bazarish::setup::kindName(kind));
         CHECK(entry.is_object());
         CHECK(entry.at("kind") == bazarish::setup::kindName(kind));
-        CHECK(entry.at("url") == socketUrl(configOf(layout, kind), "opsListen"));
+        CHECK(entry.at("url") == socketUrl(bazarish::setup::configJson(layout, kind), "opsListen"));
         CHECK(entry.at("pin") == pinOf(layout, kind));
     }
     for (const Kind kind : bazarish::setup::kKinds) {
@@ -151,11 +146,11 @@ void checkOneHost(const fs::path& root, const std::vector<Kind>& order)
 
     std::vector<std::string> written;
     for (const Kind kind : bazarish::setup::kKinds) {
-        written.push_back(configOf(layout, kind).dump());
+        written.push_back(bazarish::setup::configJson(layout, kind).dump());
         CHECK(bazarish::setup::init(layout, kind).empty());
     }
     for (std::size_t at = 0; at < written.size(); ++at) {
-        CHECK(configOf(layout, bazarish::setup::kKinds[at]).dump() == written.at(at));
+        CHECK(bazarish::setup::configJson(layout, bazarish::setup::kKinds[at]).dump() == written.at(at));
     }
 }
 
@@ -176,15 +171,15 @@ void checkListenRelinksHere(const fs::path& root)
     CHECK(changed
         == bazarish::setup::Changed({Kind::eServerCore, Kind::eServerService, Kind::eFacade,
             Kind::eAdminPanel}));
-    const nlohmann::json core = configOf(layout, Kind::eServerCore);
+    const nlohmann::json core = bazarish::setup::configJson(layout, Kind::eServerCore);
     for (const char* key : {"listen", "opsListen", "gatewayListen"}) {
         CHECK(core.at(key).at("host") == kCoreAddress);
     }
-    CHECK(configOf(layout, Kind::eServerService).at("messaging").at("host") == kCoreAddress);
-    CHECK(configOf(layout, Kind::eFacade).at("messaging").at("host") == kCoreAddress);
-    CHECK(entryOf(configOf(layout, Kind::eAdminPanel), "server-core").at("url")
+    CHECK(bazarish::setup::configJson(layout, Kind::eServerService).at("messaging").at("host") == kCoreAddress);
+    CHECK(bazarish::setup::configJson(layout, Kind::eFacade).at("messaging").at("host") == kCoreAddress);
+    CHECK(entryOf(bazarish::setup::configJson(layout, Kind::eAdminPanel), "server-core").at("url")
         == socketUrl(core, "opsListen"));
-    CHECK(configOf(layout, Kind::eFacade).at("serverService").at("host") == "127.0.0.1");
+    CHECK(bazarish::setup::configJson(layout, Kind::eFacade).at("serverService").at("host") == "127.0.0.1");
     CHECK(bazarish::setup::listenOn(layout, Kind::eServerCore, kCoreAddress).empty());
 }
 
@@ -217,26 +212,26 @@ void checkHosts(const fs::path& root)
     CHECK(bazarish::setup::join(serviceHost, peerOf(coreToken))
         == bazarish::setup::Changed{Kind::eServerService});
     CHECK(bazarish::setup::missing(serviceHost, Kind::eServerService).empty());
-    const nlohmann::json service = configOf(serviceHost, Kind::eServerService);
+    const nlohmann::json service = bazarish::setup::configJson(serviceHost, Kind::eServerService);
     CHECK(service.at("messaging").at("host") == kCoreAddress);
     CHECK(service.at("messaging").at("port")
-        == configOf(coreHost, Kind::eServerCore).at("opsListen").at("port"));
+        == bazarish::setup::configJson(coreHost, Kind::eServerCore).at("opsListen").at("port"));
     CHECK(service.at("messaging").at("pin") == pinOf(coreHost, Kind::eServerCore));
     CHECK(!bazarish::setup::join(serviceHost, peerOf(panelToken)).empty());
-    CHECK(configOf(serviceHost, Kind::eServerService).at("operators")
+    CHECK(bazarish::setup::configJson(serviceHost, Kind::eServerService).at("operators")
         == nlohmann::json::array({fingerprintOf(coreHost, Kind::eAdminPanel)}));
     CHECK(!bazarish::setup::listenOn(serviceHost, Kind::eServerService, kServiceAddress).empty());
     const std::string serviceToken = bazarish::setup::token(serviceHost, Kind::eServerService);
 
     CHECK(!bazarish::setup::join(coreHost, peerOf(serviceToken)).empty());
-    const nlohmann::json core = configOf(coreHost, Kind::eServerCore);
+    const nlohmann::json core = bazarish::setup::configJson(coreHost, Kind::eServerCore);
     CHECK(core.at("serverService").at("url")
-        == socketUrl(configOf(serviceHost, Kind::eServerService), "listen"));
+        == socketUrl(bazarish::setup::configJson(serviceHost, Kind::eServerService), "listen"));
     CHECK(holds(core.at("operators"), fingerprintOf(serviceHost, Kind::eServerService)));
     CHECK(holds(core.at("opsClients"), pinOf(serviceHost, Kind::eServerService)));
     CHECK(bazarish::setup::missing(coreHost, Kind::eServerCore).empty());
-    CHECK(entryOf(configOf(coreHost, Kind::eAdminPanel), "server-service").at("url")
-        == socketUrl(configOf(serviceHost, Kind::eServerService), "opsListen"));
+    CHECK(entryOf(bazarish::setup::configJson(coreHost, Kind::eAdminPanel), "server-service").at("url")
+        == socketUrl(bazarish::setup::configJson(serviceHost, Kind::eServerService), "opsListen"));
 
     CHECK(!bazarish::setup::init(facadeHost, Kind::eFacade).empty());
     CHECK(!bazarish::setup::join(facadeHost, peerOf(coreToken)).empty());
@@ -245,7 +240,7 @@ void checkHosts(const fs::path& root)
     CHECK(!bazarish::setup::join(facadeHost, peerOf(serviceToken)).empty());
     CHECK(!bazarish::setup::join(facadeHost, peerOf(panelToken)).empty());
     CHECK(bazarish::setup::missing(facadeHost, Kind::eFacade).empty());
-    const nlohmann::json facade = configOf(facadeHost, Kind::eFacade);
+    const nlohmann::json facade = bazarish::setup::configJson(facadeHost, Kind::eFacade);
     CHECK(facade.at("messaging").at("host") == kCoreAddress);
     CHECK(facade.at("serverService").at("host") == kServiceAddress);
     CHECK(facade.at("operators")
@@ -253,7 +248,7 @@ void checkHosts(const fs::path& root)
     CHECK(!bazarish::setup::listenOn(facadeHost, Kind::eFacade, kFacadeAddress).empty());
     CHECK(!bazarish::setup::join(coreHost,
         peerOf(bazarish::setup::token(facadeHost, Kind::eFacade))).empty());
-    CHECK(entryOf(configOf(coreHost, Kind::eAdminPanel), std::string("facade-") + kFacadeAddress)
+    CHECK(entryOf(bazarish::setup::configJson(coreHost, Kind::eAdminPanel), std::string("facade-") + kFacadeAddress)
               .at("pin")
         == pinOf(facadeHost, Kind::eFacade));
 
@@ -264,18 +259,18 @@ void checkHosts(const fs::path& root)
         CHECK(!bazarish::setup::listenOn(host, Kind::eGateway, address).empty());
         CHECK(!bazarish::setup::join(coreHost,
             peerOf(bazarish::setup::token(host, Kind::eGateway))).empty());
-        CHECK(entryOf(configOf(coreHost, Kind::eAdminPanel), std::string("gateway-") + address)
+        CHECK(entryOf(bazarish::setup::configJson(coreHost, Kind::eAdminPanel), std::string("gateway-") + address)
                   .is_object());
     }
     CHECK(bazarish::setup::join(coreHost,
         peerOf(bazarish::setup::token(gatewayHost, Kind::eGateway))).empty());
-    CHECK(configOf(coreHost, Kind::eAdminPanel).at("services").size() == 5);
+    CHECK(bazarish::setup::configJson(coreHost, Kind::eAdminPanel).at("services").size() == 5);
 
     CHECK_THROWS(bazarish::setup::gatewayLink(gatewayHost));
     CHECK_THROWS(bazarish::setup::setGatewayAddress(gatewayHost, "gw.example/path"));
     CHECK(bazarish::setup::setGatewayAddress(gatewayHost, kGatewayFront)
         == bazarish::setup::Changed{Kind::eGateway});
-    const nlohmann::json gateway = configOf(gatewayHost, Kind::eGateway);
+    const nlohmann::json gateway = bazarish::setup::configJson(gatewayHost, Kind::eGateway);
     CHECK(bazarish::setup::gatewayLink(gatewayHost)
         == bazarish::gatewayLink(kGatewayFront + gateway.at("basePath").get<std::string>(),
             fingerprintOf(gatewayHost, Kind::eGateway)));

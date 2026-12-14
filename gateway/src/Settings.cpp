@@ -29,7 +29,7 @@ constexpr const char* kNginxNotFound = "<html>\r\n"
 using KnownKeys = std::span<const std::string_view>;
 
 constexpr std::string_view kTopKeys[] = {"listen", "basePath", "publicAddress", "state", "reseed", "decoy",
-    "operators", "opsListen", "opsClients", "direct", "server", "i2p", "pools",
+    "operators", "opsListen", "opsClients", "direct", "server", "i2p", "pools", "admin", "webListen",
     "sessionTtlSeconds", "logLevel", "notFound", "serverName"};
 constexpr std::string_view kEndpointKeys[] = {"host", "port"};
 constexpr std::string_view kI2pKeys[] = {"privacy", "logLevel"};
@@ -83,6 +83,7 @@ void onlyKnownConfig(const nlohmann::json& document)
     }
     onlyKnownSection(document, "listen", kEndpointKeys);
     onlyKnownSection(document, "opsListen", kEndpointKeys);
+    onlyKnownSection(document, "webListen", kEndpointKeys);
     onlyKnownSection(document, "i2p", kI2pKeys);
     onlyKnownSection(document, "pools", kPoolKeys);
     onlyKnownSection(document, "decoy", kDecoyKeys);
@@ -231,6 +232,11 @@ Settings Settings::from(const ConfigView& config)
     }
     for (const std::string& pin : config.list("opsClients")) {
         settings.opsClients.push_back(pin);
+    }
+    settings.admin = config.text("admin");
+    if (const std::optional<ConfigView::Endpoint> web = config.endpoint("webListen"); web.has_value()) {
+        settings.webHost = web->host;
+        settings.webPort = web->port;
     }
 
     const nlohmann::json& document = config.document();

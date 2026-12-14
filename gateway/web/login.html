@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title data-t="Sign in - bazarish gateway">Sign in - bazarish gateway</title>
+<link rel="icon" href="/assets/favicon.svg">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="centred">
+<div class="sheet">
+  <div class="sheet-head">
+    <div class="brand"><img class="wordmark" src="/assets/logo.svg" alt="bazarish" width="404" height="76"></div>
+    <div id="languageSlot"></div>
+  </div>
+  <p class="sheet-note" data-t="Gateway panel">Gateway panel</p>
+  <main class="sheet-body">
+    <section class="panel-box">
+      <p class="view-title" id="title">Sign in</p>
+      <div id="unclaimed" hidden>
+        <p class="step-note" data-t="This gateway has no administrator. The key that signs this challenge becomes the administrator.">This gateway has no administrator. The key that signs this challenge becomes the administrator.</p>
+        <p class="step-note is-warning" data-t="Until then, anyone who opens this page can make the first sign-in.">Until then, anyone who opens this page can make the first sign-in.</p>
+        <p class="step-note" data-t="Sign this challenge with your Bazarish account key and paste the signature.">Sign this challenge with your Bazarish account key and paste the signature.</p>
+      </div>
+      <p class="step-note" id="signNote" hidden data-t="Sign this challenge with your Bazarish account key and paste the signature">Sign this challenge with your Bazarish account key and paste the signature</p>
+      <p class="field-label" data-t="Challenge">Challenge</p>
+      <pre class="copy" id="challenge"></pre>
+      <label class="field-label" for="blob" data-t="Signature">Signature</label>
+      <textarea class="field field-tall" id="blob" autofocus></textarea>
+      <p class="form-footer"><button class="btn" id="signIn" type="button">Sign in</button></p>
+      <p class="hint" id="signinError"></p>
+    </section>
+  </main>
+  <footer class="colophon"><span data-t="Gateway of the Bazarish messenger">Gateway of the Bazarish messenger</span>
+    <span><a href="https://bazarish.org">bazarish.org</a> &middot; <a href="http://bazarish.i2p">bazarish.i2p</a></span></footer>
+</div>
+<script src="/assets/messages.js" defer></script>
+<script src="/assets/i18n.js" defer></script>
+<script src="/assets/copy.js" defer></script>
+<script src="/assets/login.js" defer></script>
+</body>
+</html>

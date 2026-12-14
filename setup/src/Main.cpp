@@ -11,6 +11,7 @@
 #include <exception>
 #include <filesystem>
 #include <stdexcept>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,7 +30,9 @@ constexpr const char* kOpenRcBootLevel = "/etc/runlevels/default/";
 constexpr const char* kServiceUser = "bazarish";
 constexpr int kNotReady = 1;
 constexpr const char* kGatewayProgram = "/usr/lib/bazarish-gateway/bazarish-gateway";
+constexpr const char* kPanelProgram = "/usr/lib/bazarish-admin-panel/bazarish-admin-panel";
 constexpr const char* kFrontSite = "/etc/nginx/conf.d/bazarish-gateway.conf";
+constexpr const char* kPortalSite = "/etc/nginx/conf.d/bazarish-portal.conf";
 constexpr const char* kAcmeRoot = "/var/lib/bazarish-front/acme";
 constexpr const char* kCoverRoot = "/usr/share/bazarish-gateway/cover";
 constexpr const char* kLetsEncryptLive = "/etc/letsencrypt/live";
@@ -50,6 +53,9 @@ void printUsage()
         "       bazarish-setup gateway-link [<public address>]\n"
         "       bazarish-setup gateway-invite\n"
         "       bazarish-setup gateway-admin-reset\n"
+        "       bazarish-setup invite\n"
+        "       bazarish-setup panel-invite\n"
+        "       bazarish-setup panel-admin-reset\n"
         "       bazarish-setup front-apply\n"
         "\n"
         "<service> is server-core, server-service, facade, admin-panel or gateway.\n"
@@ -69,8 +75,14 @@ void printUsage()
         "              in the Bazarish app the gateway's administrator.\n"
         "gateway-admin-reset  forgets the gateway's administrator and prints an invite\n"
         "              for the next one.\n"
-        "front-apply   makes the gateway's requested TLS front the nginx site; run\n"
-        "              by bazarish-gateway-front.path when the gateway asks.\n"
+        "invite        prints the invite this host still waits for: the panel's,\n"
+        "              or a gateway's that no panel manages; nothing once taken.\n"
+        "panel-invite  prints a one-time link that makes the account opening it\n"
+        "              in the Bazarish app an administrator of the admin panel.\n"
+        "panel-admin-reset  forgets every administrator of the admin panel and\n"
+        "              prints an invite for the next one.\n"
+        "front-apply   makes the requested fronts of the gateway and the portal their\n"
+        "              nginx sites; run by a .path unit when either asks.\n"
         "\n"
         "A changed service whose unit is enabled is restarted.\n",
         kConfigDir, kStateDir);
@@ -132,6 +144,38 @@ void tellMissing(const setup::Layout& layout, const setup::Kind kind)
     }
 }
 
+std::optional<setup::Kind> unclaimed(const setup::Layout& layout)
+{
+    if (setup::installed(layout, setup::Kind::eAdminPanel)) {
+        if (setup::configJson(layout, setup::Kind::eAdminPanel).value("admin", nlohmann::json::array()).empty()) {
+            return setup::Kind::eAdminPanel;
+        }
+        return std::nullopt;
+    }
+    if (setup::installed(layout, setup::Kind::eGateway)) {
+        const nlohmann::json gateway = setup::configJson(layout, setup::Kind::eGateway);
+        if (gateway.value("admin", std::string()).empty()
+            && gateway.value("opsClients", nlohmann::json::array()).empty()) {
+            return setup::Kind::eGateway;
+        }
+    }
+    return std::nullopt;
+}
+
+void tellManagement(const setup::Layout& layout)
+{
+    if (unclaimed(layout).has_value()) {
+        std::printf("This host is managed from the Bazarish app. Take its invite:\n"
+                    "    bazarish-setup invite\n");
+    }
+}
+
+int inviteOf(const setup::Layout& layout, const setup::Kind kind)
+{
+    const std::string program = kind == setup::Kind::eAdminPanel ? kPanelProgram : kGatewayProgram;
+    return run(program + " --config " + setup::configOf(layout, kind).string() + " --invite");
+}
+
 void tellWaiting(const setup::Layout& layout)
 {
     for (const setup::Kind kind : setup::kKinds) {
@@ -139,22 +183,7 @@ void tellWaiting(const setup::Layout& layout)
             tellMissing(layout, kind);
         }
     }
-}
-
-void tellInstalled(const setup::Kind kind)
-{
-    if (kind == setup::Kind::eAdminPanel) {
-        std::printf("The admin panel listens on 127.0.0.1:%d. From your computer:\n"
-                    "    ssh -L %d:127.0.0.1:%d <user>@<this host>\n"
-                    "then open http://127.0.0.1:%d/setup: the first key to sign there\n"
-                    "administers the panel.\n",
-            bazarish::ports::kPanelPort, bazarish::ports::kPanelPort, bazarish::ports::kPanelPort,
-            bazarish::ports::kPanelPort);
-    }
-    if (kind == setup::Kind::eGateway) {
-        std::printf("The gateway is managed from the Bazarish app. Once it runs:\n"
-                    "    bazarish-setup gateway-invite\n");
-    }
+    tellManagement(layout);
 }
 
 void printStatus(const nlohmann::json& services)
@@ -194,11 +223,7 @@ int dispatch(const std::vector<std::string>& args)
     const std::string command = args.empty() ? std::string() : args.at(0);
     if (command == "init" && args.size() == 2) {
         const setup::Kind kind = kindArgument(args.at(1));
-        const setup::Changed changed = setup::init(layout, kind);
-        if (!changed.empty()) {
-            tellInstalled(kind);
-        }
-        restart(layout, changed);
+        restart(layout, setup::init(layout, kind));
         return 0;
     }
     if (command == "ready" && args.size() == 2) {
@@ -241,19 +266,33 @@ int dispatch(const std::vector<std::string>& args)
         return 0;
     }
     if (command == "gateway-invite" && args.size() == 1) {
-        return run(std::string(kGatewayProgram) + " --config " + setup::configOf(layout, setup::Kind::eGateway).string()
-            + " --invite");
+        return inviteOf(layout, setup::Kind::eGateway);
     }
     if (command == "gateway-admin-reset" && args.size() == 1) {
         const setup::Changed changed = setup::resetGatewayAdmin(layout);
         restart(layout, changed);
         std::printf("The gateway has no administrator now.\n");
-        return run(std::string(kGatewayProgram) + " --config " + setup::configOf(layout, setup::Kind::eGateway).string()
-            + " --invite");
+        return inviteOf(layout, setup::Kind::eGateway);
+    }
+    if (command == "invite" && args.size() == 1) {
+        const std::optional<setup::Kind> waiting = unclaimed(layout);
+        return waiting.has_value() ? inviteOf(layout, *waiting) : 0;
+    }
+    if (command == "panel-invite" && args.size() == 1) {
+        return inviteOf(layout, setup::Kind::eAdminPanel);
+    }
+    if (command == "panel-admin-reset" && args.size() == 1) {
+        restart(layout, setup::resetPanelAdmins(layout));
+        std::printf("The admin panel has no administrator now.\n");
+        return inviteOf(layout, setup::Kind::eAdminPanel);
     }
     if (command == "front-apply" && args.size() == 1) {
-        setup::frontApply(layout,
-            setup::FrontPaths{kFrontSite, std::string(kConfigDir) + "/front", kAcmeRoot, kCoverRoot, kLetsEncryptLive});
+        restart(layout,
+            setup::frontApply(layout,
+                setup::FrontPaths{
+                    kFrontSite, std::string(kConfigDir) + "/front", kAcmeRoot, kCoverRoot, kLetsEncryptLive},
+                setup::FrontPaths{
+                    kPortalSite, std::string(kConfigDir) + "/front-portal", kAcmeRoot, kCoverRoot, kLetsEncryptLive}));
         return 0;
     }
     printUsage();

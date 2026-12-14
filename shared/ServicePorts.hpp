@@ -9,6 +9,7 @@ inline constexpr int kFacadeDirectPort = 8418;
 inline constexpr int kFacadePort = 8419;
 inline constexpr int kCorePort = 8420;
 inline constexpr int kServerServicePort = 8421;
+inline constexpr int kPortalPort = 8422;
 inline constexpr int kCoreGatewayPort = 8424;
 inline constexpr int kServerServiceOpsPort = 8427;
 inline constexpr int kCoreOpsPort = 8428;

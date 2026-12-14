@@ -282,6 +282,15 @@ try {
     CHECK(page.at("instance") == logRing->instance());
     CHECK(page.at("lines").at(0).at("text") == "a gateway line");
 
+    const std::string front = R"({"name": "gw.example.org", "port": 443, "tls": "selfsigned", "cover": "stub"})";
+    CHECK(askOps(settings.opsPort, pin, "PUT", "/front", &stranger, front).status == 403);
+    CHECK(askOps(settings.opsPort, pin, "PUT", "/front", &operatorIdentity, R"({"name": "a b", "port": 443})").status
+        == 400);
+    CHECK(askOps(settings.opsPort, pin, "PUT", "/front", &operatorIdentity, front).status == 200);
+    const http::ClientResponse fronted = askOps(settings.opsPort, pin, "GET", "/front", &operatorIdentity);
+    CHECK(fronted.status == 200);
+    CHECK(nlohmann::json::parse(fronted.body).at("pending").at("name") == "gw.example.org");
+
     i2p::Router bob(borrowedFrom(port, gateway.fingerprint()));
     bob.start();
     const std::shared_ptr<i2p::Endpoint> link = bob.createEndpoint(i2p::EndpointConfig{});

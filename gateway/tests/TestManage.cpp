@@ -1,6 +1,8 @@
 // Bazarish project (c) 2026
 #include "Manage.hpp"
 
+#include <FrontFiles.hpp>
+
 #include "HttpTestUtil.hpp"
 #include "TestUtil.hpp"
 
@@ -8,6 +10,7 @@
 #include <bazarish/ConfigFile.hpp>
 #include <bazarish/Crypto.hpp>
 #include <bazarish/JsonRead.hpp>
+#include <bazarish/ManageHello.hpp>
 #include <bazarish/Portal.hpp>
 #include <bazarish/PrivateFile.hpp>
 
@@ -108,6 +111,9 @@ try {
     const bazarish::Identity owner = bazarish::Identity::generate();
     const bazarish::Identity stranger = bazarish::Identity::generate();
 
+    const http::ClientResponse hello = call(i2p, "GET", bazarish::kManageHelloPath);
+    CHECK(hello.status == kOk);
+    CHECK(bazarish::parseJson(hello.body).at("kind") == bazarish::kManageKindGateway);
     CHECK(signedCall(i2p, owner, "GET", "/ui/status").status == kUnauthorized);
     CHECK(call(web, "POST", "/ui/admin/invite", {}, "{}").status == kForbidden);
     CHECK(call(web, "POST", "/ui/admin/invite", {{bazarish::gateway::kLocalHeader, "nope"}}, "{}").status
@@ -148,12 +154,12 @@ try {
     const std::string unsafe
         = R"({"name": "gw.example.org; include /etc/passwd", "port": 443, "tls": "selfsigned", "cover": "stub"})";
     CHECK(signedCall(i2p, owner, "PUT", "/ui/front", unsafe).status == kBadRequest);
-    CHECK(!fs::exists(scratch.path() / bazarish::gateway::kFrontRequestFile));
+    CHECK(!fs::exists(scratch.path() / bazarish::server::kGatewayFront.request));
     const std::string asked = R"({"name": "gw.example.org", "port": 443, "tls": "letsencrypt", "cover": "stub"})";
     const http::ClientResponse front = signedCall(i2p, owner, "PUT", "/ui/front", asked);
     CHECK(front.status == kOk);
     CHECK(bazarish::parseJson(front.body).at("pending").at("tls") == "letsencrypt");
-    CHECK(bazarish::parseJson(bazarish::readFileText(scratch.path() / bazarish::gateway::kFrontRequestFile))
+    CHECK(bazarish::parseJson(bazarish::readFileText(scratch.path() / bazarish::server::kGatewayFront.request))
               .at("name")
         == "gw.example.org");
 

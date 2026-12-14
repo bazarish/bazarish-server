@@ -1,6 +1,8 @@
 // Bazarish project (c) 2026
 #include "Front.hpp"
 
+#include <FrontFiles.hpp>
+
 #include <bazarish/Bytes.hpp>
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/PrivateFile.hpp>
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -56,9 +59,6 @@ constexpr char kCertificateName[] = "front.crt";
 constexpr char kKeyName[] = "front.key";
 constexpr char kSystemdRunning[] = "/run/systemd/system";
 constexpr char kOpenRcRunning[] = "/run/openrc";
-constexpr char kRequestName[] = "front.request";
-constexpr char kAppliedName[] = "front.json";
-constexpr char kErrorName[] = "front.error";
 constexpr std::uintmax_t kMaxRequestBytes = 4096;
 
 std::string memoryText(BIO* const bio)
@@ -159,7 +159,7 @@ std::string portSuffix(const int port)
 
 std::string coverBlock(const server::FrontSpec& spec, const FrontPaths& paths)
 {
-    switch (spec.cover) {
+    switch (spec.cover.value()) {
     case server::FrontCover::eStub:
         return "    location / {\n        root " + paths.coverRoot.string() + ";\n        index index.html;\n    }\n";
     case server::FrontCover::eProxy:
@@ -184,15 +184,13 @@ void dropFile(const fs::path& path)
     fs::remove(path, ignored);
 }
 
-}  // namespace
-
-std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
-    const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
+std::string serverHead(
+    const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
 {
     if (certificate.has_value() == (spec.tls == server::FrontTls::eNone)) {
         throw std::logic_error("a front's certificate goes with TLS and only with it");
     }
-    std::string site = "map $http_upgrade $bazarish_upgrade {\n    default upgrade;\n    \"\" close;\n}\n\n";
+    std::string site;
     if (spec.tls == server::FrontTls::eLetsEncrypt) {
         site += "server {\n    listen " + std::to_string(kHttpPort) + ";\n    server_name " + spec.name
             + ";\n    location /.well-known/acme-challenge/ {\n        root " + paths.acmeRoot.string()
@@ -207,11 +205,69 @@ std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath
         site += "    ssl_certificate " + certificate->certificate.string() + ";\n    ssl_certificate_key "
             + certificate->key.string() + ";\n    ssl_protocols TLSv1.2 TLSv1.3;\n";
     }
-    site += "\n    location = " + basePath + " {\n        proxy_pass http://" + gateway
+    return site;
+}
+
+std::optional<server::FrontSpec> applyRequest(const Layout& layout, const fs::path& state,
+    const server::FrontFiles& files, const FrontPaths& paths,
+    const std::function<std::string(const server::FrontSpec&, const std::optional<FrontCertificate>&)>& siteOf)
+{
+    const fs::path request = state / files.request;
+    if (!fs::exists(fs::symlink_status(request))) {
+        return std::nullopt;
+    }
+    const std::optional<std::string> before = siteText(paths.site);
+    std::optional<server::FrontSpec> applied;
+    try {
+        const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request)), files.role);
+        const std::optional<FrontCertificate> interim = spec.tls == server::FrontTls::eNone
+            ? std::nullopt
+            : std::optional<FrontCertificate>(frontSelfSigned(paths.tlsDir, spec));
+        installSite(paths.site, siteOf(spec, interim));
+        if (spec.tls == server::FrontTls::eLetsEncrypt) {
+            fs::create_directories(paths.acmeRoot);
+            runOrThrow("certbot certonly --webroot -w " + paths.acmeRoot.string() + " -d " + spec.name
+                    + " --non-interactive --agree-tos --register-unsafely-without-email --key-type ecdsa"
+                      " --keep-until-expiring --deploy-hook 'nginx -s reload'",
+                "Let's Encrypt gave no certificate for " + spec.name
+                    + ": its DNS must point here and port 80 be open (/var/log/letsencrypt)");
+            const fs::path live = paths.letsEncryptLive / spec.name;
+            installSite(paths.site, siteOf(spec, FrontCertificate{live / "fullchain.pem", live / "privkey.pem"}));
+        }
+        answer(layout, state, files.applied, server::frontSpecJson(spec).dump());
+        dropFile(state / files.error);
+        std::printf("the front is %s\n", server::frontAddress(spec).c_str());
+        applied = spec;
+    } catch (const std::exception& error) {
+        if (siteText(paths.site) != before) {
+            putSite(paths.site, before);
+            reloadNginx();
+        }
+        answer(layout, state, files.error, error.what());
+        std::fprintf(stderr, "bazarish-setup: %s\n", error.what());
+    }
+    dropFile(request);
+    return applied;
+}
+
+}  // namespace
+
+std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
+    const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
+{
+    return "map $http_upgrade $bazarish_upgrade {\n    default upgrade;\n    \"\" close;\n}\n\n"
+        + serverHead(spec, certificate, paths) + "\n    location = " + basePath + " {\n        proxy_pass http://"
+        + gateway
         + ";\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n"
           "        proxy_set_header Connection $bazarish_upgrade;\n        proxy_read_timeout "
         + std::to_string(kStreamSeconds) + "s;\n    }\n\n" + coverBlock(spec, paths) + "}\n";
-    return site;
+}
+
+std::string portalSite(const server::FrontSpec& spec, const std::string& portal,
+    const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
+{
+    return serverHead(spec, certificate, paths) + "\n    location / {\n        proxy_pass http://" + portal
+        + ";\n        proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n}\n";
 }
 
 FrontCertificate frontSelfSigned(const fs::path& directory, const server::FrontSpec& spec)
@@ -261,49 +317,39 @@ FrontCertificate frontSelfSigned(const fs::path& directory, const server::FrontS
     return made;
 }
 
-void frontApply(const Layout& layout, const FrontPaths& paths)
+Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const FrontPaths& portalPaths)
 {
-    const nlohmann::json gateway = configJson(layout, Kind::eGateway);
-    const fs::path state = gateway.at("state").get<std::string>();
-    const fs::path request = state / kRequestName;
-    if (!fs::exists(fs::symlink_status(request))) {
-        return;
-    }
-    const std::optional<std::string> before = siteText(paths.site);
-    try {
-        const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request)));
+    Changed changed;
+    if (installed(layout, Kind::eGateway)) {
+        const nlohmann::json gateway = configJson(layout, Kind::eGateway);
         const std::string basePath = gateway.at("basePath").get<std::string>();
         const std::string upstream = server::hostPort(
             gateway.at("listen").at("host").get<std::string>(), gateway.at("listen").at("port").get<int>());
-        const std::optional<FrontCertificate> interim = spec.tls == server::FrontTls::eNone
-            ? std::nullopt
-            : std::optional<FrontCertificate>(frontSelfSigned(paths.tlsDir, spec));
-        installSite(paths.site, nginxSite(spec, basePath, upstream, interim, paths));
-        if (spec.tls == server::FrontTls::eLetsEncrypt) {
-            fs::create_directories(paths.acmeRoot);
-            runOrThrow("certbot certonly --webroot -w " + paths.acmeRoot.string() + " -d " + spec.name
-                    + " --non-interactive --agree-tos --register-unsafely-without-email --key-type ecdsa"
-                      " --keep-until-expiring --deploy-hook 'nginx -s reload'",
-                "Let's Encrypt gave no certificate for " + spec.name
-                    + ": its DNS must point here and port 80 be open (/var/log/letsencrypt)");
-            const fs::path live = paths.letsEncryptLive / spec.name;
-            installSite(paths.site,
-                nginxSite(spec, basePath, upstream, FrontCertificate{live / "fullchain.pem", live / "privkey.pem"},
-                    paths));
+        const std::optional<server::FrontSpec> applied = applyRequest(layout,
+            gateway.at("state").get<std::string>(), server::kGatewayFront, gatewayPaths,
+            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
+                return nginxSite(spec, basePath, upstream, certificate, gatewayPaths);
+            });
+        if (applied.has_value()) {
+            setGatewayAddress(layout, server::frontAddress(*applied));
         }
-        setGatewayAddress(layout, server::frontAddress(spec));
-        answer(layout, state, kAppliedName, server::frontSpecJson(spec).dump());
-        dropFile(state / kErrorName);
-        std::printf("the front is %s\n", server::frontAddress(spec).c_str());
-    } catch (const std::exception& error) {
-        if (siteText(paths.site) != before) {
-            putSite(paths.site, before);
-            reloadNginx();
-        }
-        answer(layout, state, kErrorName, error.what());
-        std::fprintf(stderr, "bazarish-setup: %s\n", error.what());
     }
-    dropFile(request);
+    if (installed(layout, Kind::eServerService)) {
+        const fs::path state = configJson(layout, Kind::eServerService).at("state").get<std::string>();
+        const std::optional<std::string> previous = siteText(state / server::kPortalFront.applied);
+        const std::string upstream = portalUpstream(layout);
+        const std::optional<server::FrontSpec> applied = applyRequest(layout, state, server::kPortalFront,
+            portalPaths, [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
+                return portalSite(spec, upstream, certificate, portalPaths);
+            });
+        if (applied.has_value()) {
+            const std::string before = previous.has_value()
+                ? server::frontAddress(server::frontSpecFrom(parseJson(*previous), server::FrontRole::ePortal))
+                : std::string();
+            changed.merge(setPortalAddress(layout, server::frontAddress(*applied), before));
+        }
+    }
+    return changed;
 }
 
 }  // namespace bazarish::setup

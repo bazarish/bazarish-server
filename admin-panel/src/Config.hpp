@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #pragma once
 
+#include <bazarish/I2p.hpp>
 #include <bazarish/Portal.hpp>
 
 #include <ServicePorts.hpp>
@@ -42,6 +43,11 @@ struct Config {
     std::string listenHost = "127.0.0.1";
     int listenPort = ports::kPanelPort;
     std::vector<ServiceEntry> services;
+    std::vector<std::string> reseedUrls;
+    i2p::Privacy privacy = i2p::Privacy::eMiddle;
+    // Empty: the panel runs its own router.
+    std::string samHost;
+    int samPort = i2p::kDefaultSamControlPort;
 
     static Config fromJson(const std::string& text);
 

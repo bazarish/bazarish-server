@@ -26,6 +26,8 @@ public:
 
     bool claim(const std::string& fingerprint);
 
+    bool addAdmin(const std::string& fingerprint);
+
 private:
     void persist(const Config& values) const;
 

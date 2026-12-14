@@ -28,14 +28,26 @@ constexpr int kExchangeTimeoutSeconds = 3;
 
 bazarish::http::ClientResponse call(const ServiceEntry& service, const Identity& identity,
     const bazarish::tls::Credential& credential, const std::string& method,
-    const std::string& target, const std::string& body)
+    const std::string& target, const std::string& body,
+    const std::chrono::seconds exchange = std::chrono::seconds(kExchangeTimeoutSeconds))
 {
     return bazarish::server::opsCall(
         bazarish::server::OpsTarget{service.url, service.pin, credential.certificate.string(),
             credential.key.string()},
         identity, method, target, body,
-        bazarish::server::OpsTimeouts{std::chrono::seconds(kConnectTimeoutSeconds),
-            std::chrono::seconds(kExchangeTimeoutSeconds)});
+        bazarish::server::OpsTimeouts{std::chrono::seconds(kConnectTimeoutSeconds), exchange});
+}
+
+JsonResult resultOf(const bazarish::http::ClientResponse& response)
+{
+    JsonResult result;
+    result.status = response.status;
+    result.ok = response.status >= 200 && response.status < 300;
+    result.body = response.body;
+    if (!result.ok) {
+        result.error = response.error.empty() ? response.body : response.error;
+    }
+    return result;
 }
 
 std::string errorMessage(const bazarish::http::ClientResponse& result)
@@ -105,16 +117,14 @@ JsonResult callJson(const ServiceEntry& service, const Identity& identity,
     const bazarish::tls::Credential& credential, const std::string& method,
     const std::string& path, const std::string& body)
 {
-    const bazarish::http::ClientResponse response
-        = call(service, identity, credential, method, path, body);
-    JsonResult result;
-    result.status = response.status;
-    result.ok = response.status >= 200 && response.status < 300;
-    result.body = response.body;
-    if (!result.ok) {
-        result.error = response.error.empty() ? response.body : response.error;
-    }
-    return result;
+    return resultOf(call(service, identity, credential, method, path, body));
+}
+
+JsonResult logsPage(const ServiceEntry& service, const Identity& identity,
+    const bazarish::tls::Credential& credential, const std::string& pathAndQuery)
+{
+    return resultOf(call(service, identity, credential, "GET", pathAndQuery, std::string(),
+        bazarish::server::kLogWait + std::chrono::seconds(kExchangeTimeoutSeconds)));
 }
 
 server::OpsExchange logsExchange(const ServiceEntry& service, const Identity& identity,

@@ -3,6 +3,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <string>
 
 namespace bazarish::server {
@@ -12,19 +13,21 @@ inline constexpr int kFrontPlainPort = 80;
 
 enum class FrontTls { eNone, eSelfSigned, eLetsEncrypt };
 enum class FrontCover { eStub, eProxy, eNotFound };
+// A gateway's front shows a cover at "/"; a portal's front is the portal itself, over TLS for its reseed.
+enum class FrontRole { eGateway, ePortal };
 
 struct FrontSpec {
     std::string name;
     int port = kFrontDefaultPort;
     FrontTls tls = FrontTls::eSelfSigned;
-    FrontCover cover = FrontCover::eStub;
+    std::optional<FrontCover> cover;
     std::string proxyTo;
 
     bool operator==(const FrontSpec&) const = default;
 };
 
 // Throws std::invalid_argument naming the field that is wrong.
-FrontSpec frontSpecFrom(const nlohmann::json& body);
+FrontSpec frontSpecFrom(const nlohmann::json& body, FrontRole role);
 nlohmann::json frontSpecJson(const FrontSpec& spec);
 
 bool isIpLiteral(const std::string& name);

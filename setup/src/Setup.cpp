@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "Setup.hpp"
 
+#include <FrontSpec.hpp>
 #include <ServicePorts.hpp>
 #include <Settings.hpp>
 #include <StateIdentity.hpp>
@@ -576,6 +577,43 @@ Changed resetGatewayAdmin(const Layout& layout)
 {
     Edits edits(layout);
     edits.set(Kind::eGateway, {"admin"}, "");
+    return edits.done();
+}
+
+Changed resetPanelAdmins(const Layout& layout)
+{
+    Edits edits(layout);
+    edits.set(Kind::eAdminPanel, {"admin"}, nlohmann::json::array());
+    return edits.done();
+}
+
+std::string portalUpstream(const Layout& layout)
+{
+    const nlohmann::json portal = configJson(layout, Kind::eServerService).value("portal", nlohmann::json::object());
+    if (!portal.contains(kListen)) {
+        return server::hostPort(kLoopback, ports::kPortalPort);
+    }
+    return server::hostPort(
+        portal.at(kListen).at("host").get<std::string>(), portal.at(kListen).at("port").get<int>());
+}
+
+Changed setPortalAddress(const Layout& layout, const std::string& address, const std::string& previous)
+{
+    const nlohmann::json portal = configJson(layout, Kind::eServerService).value("portal", nlohmann::json::object());
+    Edits edits(layout);
+    if (!portal.contains(kListen)) {
+        edits.set(Kind::eServerService, {"portal", kListen}, endpoint(ports::kPortalPort));
+    }
+    edits.set(Kind::eServerService, {"portal", "links"}, nlohmann::json::array({address}));
+    const std::string reseed = address + "/";
+    nlohmann::json reseeds = nlohmann::json::array();
+    for (const nlohmann::json& listed : portal.value("reseeds", nlohmann::json::array())) {
+        if (listed != reseed && (previous.empty() || listed != previous + "/")) {
+            reseeds.push_back(listed);
+        }
+    }
+    reseeds.push_back(reseed);
+    edits.set(Kind::eServerService, {"portal", "reseeds"}, reseeds);
     return edits.done();
 }
 

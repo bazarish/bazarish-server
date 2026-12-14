@@ -1,7 +1,7 @@
 // Bazarish project (c) 2026
 #include "Manage.hpp"
 
-#include <FrontSpec.hpp>
+#include <FrontFiles.hpp>
 #include <QrSvg.hpp>
 
 #include <BuildVersion.hpp>
@@ -13,6 +13,7 @@
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/Links.hpp>
 #include <bazarish/Log.hpp>
+#include <bazarish/ManageHello.hpp>
 #include <bazarish/PrivateFile.hpp>
 #include <bazarish/Clock.hpp>
 
@@ -42,24 +43,6 @@ constexpr int kStatusUnavailable = 503;
 http::Response failure(const int status, const std::string& why)
 {
     return http::jsonResponse({{"error", why}}, status);
-}
-
-std::optional<nlohmann::json> jsonFile(const fs::path& path)
-{
-    std::error_code missing;
-    if (!fs::exists(path, missing)) {
-        return std::nullopt;
-    }
-    return bazarish::parseJson(readFileText(path));
-}
-
-std::string textFile(const fs::path& path)
-{
-    std::error_code missing;
-    if (!fs::exists(path, missing)) {
-        return {};
-    }
-    return readFileText(path);
 }
 
 }  // namespace
@@ -176,24 +159,6 @@ std::optional<std::string> Manage::admitted(const Face face, const http::Request
     }
 }
 
-nlohmann::json Manage::frontState() const
-{
-    const std::optional<nlohmann::json> applied = jsonFile(options_.stateDir / kFrontAppliedFile);
-    const std::optional<nlohmann::json> pending = jsonFile(options_.stateDir / kFrontRequestFile);
-    return {
-        {"applied", applied.value_or(nullptr)},
-        {"pending", pending.value_or(nullptr)},
-        {"error", textFile(options_.stateDir / kFrontErrorFile)},
-    };
-}
-
-nlohmann::json Manage::frontRequested(const nlohmann::json& body)
-{
-    const server::FrontSpec spec = server::frontSpecFrom(body);
-    writeFileAtomic(options_.stateDir / kFrontRequestFile, server::frontSpecJson(spec).dump());
-    log::info("the front is asked to become {}", server::frontAddress(spec));
-    return frontState();
-}
 
 void Manage::routes(http::Server& server, const Face face)
 {
@@ -210,6 +175,10 @@ void Manage::routes(http::Server& server, const Face face)
             return failure(kStatusUnavailable, error.what());
         }
     };
+
+    server.get(kManageHelloPath, [](const http::Request&) {
+        return http::jsonResponse({{"kind", kManageKindGateway}, {"version", kBuildVersion}});
+    });
 
     server.get("/ui/state", [this, face](const http::Request& request) {
         const std::optional<std::string> in = admitted(face, request);
@@ -245,13 +214,13 @@ void Manage::routes(http::Server& server, const Face face)
     });
 
     server.get("/ui/front", [this, adminOnly](const http::Request& request) {
-        return adminOnly(request, [this](const http::Request&) { return http::jsonResponse(frontState()); });
+        return adminOnly(request, [this](const http::Request&) { return http::jsonResponse(server::frontState(options_.stateDir, server::kGatewayFront)); });
     });
 
     server.put("/ui/front", [this, adminOnly](const http::Request& request) {
         return adminOnly(request, [this](const http::Request& call) {
             const nlohmann::json body = bazarish::parseJson(call.body);
-            return http::jsonResponse(frontRequested(body));
+            return http::jsonResponse(server::frontRequested(options_.stateDir, server::kGatewayFront, body));
         });
     });
 

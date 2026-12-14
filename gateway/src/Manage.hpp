@@ -29,9 +29,6 @@ inline constexpr std::int64_t kAdminInviteSeconds = 10 * 60;
 inline constexpr char kManageKeysFile[] = "manage.keys";
 inline constexpr char kLocalTokenFile[] = "manage.token";
 inline constexpr char kLocalHeader[] = "X-Bazarish-Local";
-inline constexpr char kFrontRequestFile[] = "front.request";
-inline constexpr char kFrontAppliedFile[] = "front.json";
-inline constexpr char kFrontErrorFile[] = "front.error";
 
 // What the management routes ask of the running gateway.
 struct ManageHooks {
@@ -82,8 +79,6 @@ private:
     void join(const std::string& secret, const std::string& fingerprint, std::int64_t now);
     std::string signIn(const std::string& challenge, const std::string& blob, std::int64_t now);
     void claimLocked(const std::string& fingerprint);
-    nlohmann::json frontState() const;
-    nlohmann::json frontRequested(const nlohmann::json& body);
     std::string link(const std::string& tail) const;
 
     const Options options_;

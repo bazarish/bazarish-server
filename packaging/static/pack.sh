@@ -54,8 +54,12 @@ nfpmPack bazarish-setup "$kStages/bazarish-setup" "$kStages/bazarish-setup/hooks
 service bazarish-server-core server-core server-core/bazarish-server-core \
     "Bazarish server core" "Message delivery and mailboxes; federation over I2P." yes
 tree bazarish-server-service server-service/portal portal
+install -D -m 0644 packaging/front/bazarish-portal-front.path \
+    "$kStages/bazarish-server-service/systemd/bazarish-portal-front.path"
+install -D -m 0644 packaging/front/bazarish-portal-front.service \
+    "$kStages/bazarish-server-service/systemd/bazarish-portal-front.service"
 service bazarish-server-service server-service server-service/bazarish-server-service \
-    "Bazarish server service" "Accounts, registration and the service portal of a Bazarish server." yes
+    "Bazarish server service" "Accounts, registration and the service portal of a Bazarish server." yes nginx certbot
 service bazarish-facade facade facade-http/bazarish-facade-http \
     "Bazarish facade" "The I2P address clients reach a Bazarish server at." yes
 tree bazarish-admin-panel admin-panel/web web
@@ -66,9 +70,9 @@ install -D -m 0644 gateway/README.md \
 mkdir -p "$kStages/bazarish-gateway/payload/usr/lib/bazarish-gateway/web"
 cp -r gateway/web/. "$kStages/bazarish-gateway/payload/usr/lib/bazarish-gateway/web/"
 tree bazarish-gateway gateway/cover cover
-install -D -m 0644 packaging/gateway-front/bazarish-gateway-front.path \
+install -D -m 0644 packaging/front/bazarish-gateway-front.path \
     "$kStages/bazarish-gateway/systemd/bazarish-gateway-front.path"
-install -D -m 0644 packaging/gateway-front/bazarish-gateway-front.service \
+install -D -m 0644 packaging/front/bazarish-gateway-front.service \
     "$kStages/bazarish-gateway/systemd/bazarish-gateway-front.service"
 service bazarish-gateway gateway gateway/bazarish-gateway \
     "Bazarish gateway" "Runs the I2P router for Bazarish clients that do not run their own." no nginx certbot

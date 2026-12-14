@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "AccountApi.hpp"
 
+#include <FrontFiles.hpp>
 #include <ServiceRoutes.hpp>
 #include <Health.hpp>
 #include <LoginRelay.hpp>
@@ -543,6 +544,21 @@ void AccountApi::setupOpsRoutes()
             deleteAccount(user);
             grants_.ban(user, reason.empty() ? std::string(kDefaultBanReason) : reason);
             respondJson(response, {{"ok", true}});
+        })));
+
+    ops_->get(routes::kAccountPortalFront,
+        filled(operatorOnly([this](const http::Request&, http::Response& response) {
+            respondJson(response, server::frontState(options_.stateDir, server::kPortalFront));
+        })));
+
+    ops_->put(routes::kAccountPortalFront,
+        filled(operatorOnly([this](const http::Request& request, http::Response& response) {
+            try {
+                respondJson(response,
+                    server::frontRequested(options_.stateDir, server::kPortalFront, bazarish::parseJson(request.body)));
+            } catch (const std::exception& error) {
+                respondError(response, 400, ErrorCode::eRequestFailed, error.what());
+            }
         })));
 
     ops_->post(routes::kAccountUnban,

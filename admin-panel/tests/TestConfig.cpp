@@ -47,6 +47,18 @@ try {
     CHECK(Config::fromJson(R"({"services": []})").admins.empty());
     CHECK_THROWS(Config::fromJson(R"({"admin": ["one", ""]})"));
 
+    CHECK(minimal.samHost.empty() && minimal.privacy == bazarish::i2p::Privacy::eMiddle);
+    const Config routed = Config::fromJson(
+        R"({"reseed": ["https://seed.example/"], "i2p": {"privacy": "max", "sam": {"host": "127.0.0.1", "port": 7700}}})");
+    CHECK(routed.reseedUrls.size() == 1);
+    CHECK(routed.privacy == bazarish::i2p::Privacy::eMax);
+    CHECK(routed.samHost == "127.0.0.1" && routed.samPort == 7700);
+    CHECK(Config::fromJson(R"({"i2p": {"sam": {"host": "::1"}}})").samPort == bazarish::i2p::kDefaultSamControlPort);
+    CHECK_THROWS(Config::fromJson(R"({"reseed": ["http://seed.example/"]})"));
+    CHECK_THROWS(Config::fromJson(R"({"i2p": {"privacy": "huge"}})"));
+    CHECK_THROWS(Config::fromJson(R"({"i2p": {"tunnels": 3}})"));
+    CHECK_THROWS(Config::fromJson(R"({"i2p": {"sam": {"host": ""}}})"));
+
     try {
         Config::fromJson(R"({"admin": ["fp"], "fleets": [{"name": "home", "services": [
             {"name": "core", "kind": "server-core", "url": "https://10.0.0.1:8428", "pin": "a-pin"}]}]})");

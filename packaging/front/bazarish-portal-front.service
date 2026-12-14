@@ -1,0 +1,7 @@
+[Unit]
+Description=Bazarish portal TLS front
+After=nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bazarish-setup front-apply

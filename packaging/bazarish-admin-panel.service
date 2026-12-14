@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=notify
 User=bazarish
 Group=bazarish
 ExecStart=/usr/lib/bazarish-admin-panel/bazarish-admin-panel --config /etc/bazarish/admin-panel.json

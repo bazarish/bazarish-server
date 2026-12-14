@@ -278,6 +278,30 @@ void checkHosts(const fs::path& root)
         == bazarish::setup::gatewayLink(gatewayHost));
 }
 
+void checkPortalAddress(const fs::path& root)
+{
+    const Layout layout = layoutUnder(root);
+    CHECK(!bazarish::setup::init(layout, Kind::eServerService).empty());
+    CHECK(bazarish::setup::portalUpstream(layout) == "127.0.0.1:8422");
+    CHECK(bazarish::setup::setPortalAddress(layout, "https://portal.example.org", "")
+        == bazarish::setup::Changed{Kind::eServerService});
+    nlohmann::json portal = bazarish::setup::configJson(layout, Kind::eServerService).at("portal");
+    CHECK(portal.at("links") == nlohmann::json::array({"https://portal.example.org"}));
+    CHECK(portal.at("reseeds") == nlohmann::json::array({"https://portal.example.org/"}));
+    CHECK(portal.at("listen").at("port") == 8422);
+
+    bazarish::ConfigFile(bazarish::setup::configOf(layout, Kind::eServerService))
+        .set({"portal", "reseeds"}, nlohmann::json::array({"https://seed.example/", "https://portal.example.org/"}));
+    bazarish::ConfigFile(bazarish::setup::configOf(layout, Kind::eServerService))
+        .set({"portal", "listen"}, {{"host", "10.0.0.5"}, {"port", 9000}});
+    CHECK(bazarish::setup::portalUpstream(layout) == "10.0.0.5:9000");
+    bazarish::setup::setPortalAddress(layout, "https://203.0.113.7:8443", "https://portal.example.org");
+    portal = bazarish::setup::configJson(layout, Kind::eServerService).at("portal");
+    CHECK(portal.at("links") == nlohmann::json::array({"https://203.0.113.7:8443"}));
+    CHECK(portal.at("reseeds") == nlohmann::json::array({"https://seed.example/", "https://203.0.113.7:8443/"}));
+    CHECK(portal.at("listen").at("port") == 9000);
+}
+
 void checkLinkedStateRefused(const fs::path& root)
 {
     const Layout layout = layoutUnder(root);
@@ -306,6 +330,7 @@ try {
     checkListenRelinksHere(root / "relinked");
     checkHosts(root / "hosts");
     checkLinkedStateRefused(root / "linked");
+    checkPortalAddress(root / "portal");
 
     std::printf("TestSetup OK\n");
     return 0;

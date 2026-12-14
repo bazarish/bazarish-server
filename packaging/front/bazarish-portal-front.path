@@ -1,0 +1,8 @@
+[Unit]
+Description=Bazarish portal front requests
+
+[Path]
+PathExists=/var/lib/bazarish/server-service/portal-front.request
+
+[Install]
+WantedBy=multi-user.target

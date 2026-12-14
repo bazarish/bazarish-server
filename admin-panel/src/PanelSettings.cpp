@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -54,6 +55,19 @@ bool PanelSettings::claim(const std::string& fingerprint)
     claimed.admins = {fingerprint};
     persist(claimed);
     values_ = claimed;
+    return true;
+}
+
+bool PanelSettings::addAdmin(const std::string& fingerprint)
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (std::find(values_.admins.begin(), values_.admins.end(), fingerprint) != values_.admins.end()) {
+        return false;
+    }
+    Config added = values_;
+    added.admins.push_back(fingerprint);
+    persist(added);
+    values_ = added;
     return true;
 }
 

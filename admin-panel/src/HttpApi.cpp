@@ -11,6 +11,7 @@
 #include "ServiceClient.hpp"
 
 #include <bazarish/Address.hpp>
+#include <bazarish/Auth.hpp>
 #include <bazarish/Bytes.hpp>
 #include <bazarish/Certificates.hpp>
 #include <bazarish/Clock.hpp>
@@ -20,8 +21,11 @@
 #include <bazarish/I2pAddress.hpp>
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/KeyedSeal.hpp>
+#include <bazarish/Links.hpp>
 #include <bazarish/Log.hpp>
+#include <bazarish/ManageHello.hpp>
 #include <bazarish/Percent.hpp>
+#include <bazarish/PrivateFile.hpp>
 #include <bazarish/WebAssets.hpp>
 #include <bazarish/WebSocket.hpp>
 
@@ -62,6 +66,9 @@ const char* const kSignInCookie = "adminsignin";
 const char* const kSignInCookieAttributes = "; HttpOnly; SameSite=Strict; Path=/login";
 const char* const kLogsSocketPath = "/api/logs";
 const char* const kLogsPagePath = "/logs";
+const char* const kManageLabel = "Panel management";
+constexpr int kManageThreads = 4;
+constexpr std::size_t kLocalTokenBytes = 32;
 
 void sendError(http::Response& response, const int status, const std::string& message)
 {
@@ -140,6 +147,17 @@ std::string routerPathOf(const std::string& kind)
     }
     if (kind == bazarish::admin::kFacadeKind || kind == bazarish::admin::kGatewayKind) {
         return routes::kOpsRouter;
+    }
+    return {};
+}
+
+std::string frontPathOf(const std::string& kind)
+{
+    if (kind == bazarish::admin::kGatewayKind) {
+        return routes::kOpsFront;
+    }
+    if (kind == bazarish::admin::kServerServiceKind) {
+        return routes::kAccountPortalFront;
     }
     return {};
 }
@@ -522,10 +540,32 @@ void HttpApi::registerRoutes()
     };
     http_->upgrade(kLogsSocketPath, std::move(logs));
 
-    const auto api = [this, signedIn](auto handler) {
-        return filled([this, signedIn, handler](
-                          const http::Request& request, http::Response& response) {
-            if (!signedIn(request)) {
+    registerApi(*http_, [this](const http::Request& request) -> std::optional<std::string> {
+        const std::string token = request.cookie(kCookieName);
+        if (!sessionAdmin(token)) {
+            return std::nullopt;
+        }
+        return sessions_.holder(token, nowSeconds());
+    });
+
+    http_->post(kLocalInvitePath, filled([this](const http::Request& request, http::Response& response) {
+        if (localToken_.empty() || request.header(bazarish::admin::kLocalHeader) != localToken_) {
+            sendError(response, 403, "only this host makes an invite this way");
+            return;
+        }
+        sendJson(response, inviteMade());
+    }));
+}
+
+void HttpApi::registerApi(http::Server& server, const Admit& admit)
+{
+    server.get(kManageHelloPath, filled([this](const http::Request&, http::Response& response) {
+        sendJson(response, nlohmann::json{{"kind", kManageKindServer}, {"version", options_.version}});
+    }));
+
+    const auto api = [admit](auto handler) {
+        return filled([admit, handler](const http::Request& request, http::Response& response) {
+            if (!admit(request).has_value()) {
                 sendError(response, 401, "not signed in");
                 return;
             }
@@ -537,7 +577,7 @@ void HttpApi::registerRoutes()
         });
     };
 
-    http_->get("/api/services", api([this](const http::Request&, http::Response& response) {
+    server.get("/api/services", api([this](const http::Request&, http::Response& response) {
         const std::vector<ServiceEntry> all = settings_->get().services;
         std::vector<std::future<HealthResult>> probes;
         probes.reserve(all.size());
@@ -574,7 +614,7 @@ void HttpApi::registerRoutes()
         sendJson(response, nlohmann::json{{"services", services}});
     }));
 
-    http_->get("/api/users", api([this](const http::Request& request, http::Response& response) {
+    server.get("/api/users", api([this](const http::Request& request, http::Response& response) {
         std::string query = "/v1/account/users?q=" + percentEncode(request.query("q"))
             + "&state=" + percentEncode(request.query("state"));
         if (const std::string limit = request.query("limit"); !limit.empty()) {
@@ -586,18 +626,18 @@ void HttpApi::registerRoutes()
         proxyToNode(response, "GET", query, std::string());
     }));
 
-    http_->post("/api/qr", api([](const http::Request& request, http::Response& response) {
+    server.post("/api/qr", api([](const http::Request& request, http::Response& response) {
         const nlohmann::json body = bazarish::parseJson(request.body);
         sendJson(response, nlohmann::json{{"svg", qr::svg(body.at("text").get<std::string>())}});
     }));
 
-    http_->post("/api/approve", api([this](const http::Request& request, http::Response& response) {
+    server.post("/api/approve", api([this](const http::Request& request, http::Response& response) {
         const nlohmann::json body = bazarish::parseJson(request.body);
         proxyToNode(response, "POST", routes::kAccountApprove,
             nlohmann::json{{"user", body.at("user")}}.dump());
     }));
 
-    http_->post("/api/undelegate", api([this](
+    server.post("/api/undelegate", api([this](
                                        const http::Request& request, http::Response& response) {
         const nlohmann::json body = bazarish::parseJson(request.body);
         proxyToNode(response, "POST", routes::kAccountUndelegate,
@@ -606,26 +646,26 @@ void HttpApi::registerRoutes()
                 .dump());
     }));
 
-    http_->post("/api/delete", api([this](const http::Request& request, http::Response& response) {
+    server.post("/api/delete", api([this](const http::Request& request, http::Response& response) {
         const nlohmann::json body = bazarish::parseJson(request.body);
         proxyToNode(response, "DELETE",
             "/v1/account/user?user=" + percentEncode(body.at("user").get<std::string>()), {});
     }));
 
-    http_->post("/api/ban", api([this](const http::Request& request, http::Response& response) {
+    server.post("/api/ban", api([this](const http::Request& request, http::Response& response) {
         const nlohmann::json body = bazarish::parseJson(request.body);
         proxyToNode(response, "POST", routes::kAccountBan,
             nlohmann::json{{"user", body.at("user")}, {"reason", body.value("reason", std::string())}}
                 .dump());
     }));
 
-    http_->post("/api/unban", api([this](const http::Request& request, http::Response& response) {
+    server.post("/api/unban", api([this](const http::Request& request, http::Response& response) {
         const nlohmann::json body = bazarish::parseJson(request.body);
         proxyToNode(response, "POST", routes::kAccountUnban,
             nlohmann::json{{"user", body.at("user")}}.dump());
     }));
 
-    http_->get("/api/account", api([this](
+    server.get("/api/account", api([this](
                                    const http::Request& request, http::Response& response) {
         const std::optional<ServiceEntry> core = serviceOfKind(kServerCoreKind);
         if (!core.has_value()) {
@@ -643,7 +683,7 @@ void HttpApi::registerRoutes()
         sendJsonText(response, account.body, account.status);
     }));
 
-    http_->get("/api/settings", api([this](const http::Request&, http::Response& response) {
+    server.get("/api/settings", api([this](const http::Request&, http::Response& response) {
         const std::optional<ServiceEntry> node = serviceOfKind(kServerServiceKind);
         if (!node.has_value()) {
             sendError(response, 503, "the panel lists no server service it can reach");
@@ -682,7 +722,7 @@ void HttpApi::registerRoutes()
         sendJson(response, merged);
     }));
 
-    http_->put("/api/settings", api([this](const http::Request& request, http::Response& response) {
+    server.put("/api/settings", api([this](const http::Request& request, http::Response& response) {
         proxyToNode(response, "PUT", routes::kAccountSettings, request.body);
     }));
 
@@ -732,7 +772,7 @@ void HttpApi::registerRoutes()
         sendJson(response, answer, result.status);
     };
 
-    http_->get("/api/facades", api([this](const http::Request&, http::Response& response) {
+    server.get("/api/facades", api([this](const http::Request&, http::Response& response) {
         const std::vector<ServiceEntry> services = settings_->get().services;
         nlohmann::json described = nlohmann::json::array();
         std::string describedError = "the panel lists no server service";
@@ -774,7 +814,7 @@ void HttpApi::registerRoutes()
                 {"descriptorError", describedError}});
     }));
 
-    http_->post("/api/facade/new-address", api([this](const http::Request& request,
+    server.post("/api/facade/new-address", api([this](const http::Request& request,
                                                   http::Response& response) {
         const std::vector<ServiceEntry> services = settings_->get().services;
         const std::optional<ServiceEntry> facade = serviceNamed(request.query("service"));
@@ -805,30 +845,30 @@ void HttpApi::registerRoutes()
                 {"gateways", gateways}});
     }));
 
-    http_->get("/api/service-settings", api([toService](
+    server.get("/api/service-settings", api([toService](
                                             const http::Request& request,
                                             http::Response& response) {
         toService(request, response, "GET", settingsPathOf);
     }));
 
-    http_->get("/api/service-router", api([toService](
+    server.get("/api/service-router", api([toService](
                                           const http::Request& request,
                                           http::Response& response) {
         toService(request, response, "GET", routerPathOf);
     }));
 
-    http_->put("/api/service-settings", api([toService](
+    server.put("/api/service-settings", api([toService](
                                             const http::Request& request,
                                             http::Response& response) {
         toService(request, response, "PUT", settingsPathOf);
     }));
 
-    http_->post("/api/restart", api([toService](
+    server.post("/api/restart", api([toService](
                                     const http::Request& request, http::Response& response) {
         toService(request, response, "POST", restartPathOf);
     }));
 
-    http_->get("/api/panel", api([this](const http::Request&, http::Response& response) {
+    server.get("/api/panel", api([this](const http::Request&, http::Response& response) {
         const Config panel = settings_->get();
         sendJson(response,
             nlohmann::json{
@@ -846,7 +886,7 @@ void HttpApi::registerRoutes()
             });
     }));
 
-    http_->post("/api/panel/restart", api([this](
+    server.post("/api/panel/restart", api([this](
                                           const http::Request&, http::Response& response) {
         if (!options_.requestRestart) {
             sendError(response, 503,
@@ -858,7 +898,7 @@ void HttpApi::registerRoutes()
         sendJson(response, nlohmann::json{{"restarting", true}});
     }));
 
-    http_->put("/api/panel", api([this](const http::Request& request, http::Response& response) {
+    server.put("/api/panel", api([this](const http::Request& request, http::Response& response) {
         try {
             const nlohmann::json body = bazarish::parseJson(request.body);
             const Config panel = settings_->update([&body](Config& edited) {
@@ -910,12 +950,128 @@ void HttpApi::registerRoutes()
         }
     }));
 
-    http_->put("/api/quota", api([this](const http::Request& request, http::Response& response) {
+    server.put("/api/quota", api([this](const http::Request& request, http::Response& response) {
         const nlohmann::json body = bazarish::parseJson(request.body);
         proxyToNode(response, "PUT", routes::kAccountQuota,
             nlohmann::json{{"user", body.at("user")}, {"quotaBytes", body.at("quotaBytes")}}
                 .dump());
     }));
+
+    server.get("/api/me", filled([this, admit](const http::Request& request, http::Response& response) {
+        const std::optional<std::string> you = admit(request);
+        if (!you.has_value()) {
+            sendError(response, 401, "not signed in");
+            return;
+        }
+        sendJson(response,
+            nlohmann::json{{"you", *you}, {"version", options_.version}, {"manageAddress", manageAddress()}});
+    }));
+
+    server.post("/api/admin/invite", api([this](const http::Request&, http::Response& response) {
+        sendJson(response, inviteMade());
+    }));
+
+    server.get("/api/device", api([this](const http::Request&, http::Response& response) {
+        const std::string made = adminLink({});
+        sendJson(response, nlohmann::json{{"link", made}, {"qr", qr::svg(made)}});
+    }));
+
+    server.get("/api/service-front", api([toService](const http::Request& request, http::Response& response) {
+        toService(request, response, "GET", frontPathOf);
+    }));
+
+    server.put("/api/service-front", api([toService](const http::Request& request, http::Response& response) {
+        toService(request, response, "PUT", frontPathOf);
+    }));
+
+    server.get("/api/service-logs", api([this](const http::Request& request, http::Response& response) {
+        const std::optional<ServiceEntry> service = logSource(request);
+        const std::optional<std::uint64_t> after = lineNumber(request.query("after"));
+        if (!service.has_value() || !after.has_value()) {
+            sendError(response, 404, "the panel lists no such service, or \"after\" is not a line number");
+            return;
+        }
+        const JsonResult page = logsPage(*service, identity_, credential_,
+            logsPathOf(service->kind) + "?after=" + std::to_string(*after));
+        if (page.status == 0) {
+            sendError(response, 502, page.error.empty() ? service->name + " unreachable" : page.error);
+            return;
+        }
+        sendJsonText(response, page.body, page.status);
+    }));
+}
+
+std::optional<std::string> HttpApi::signedAdmin(const http::Request& request)
+{
+    try {
+        return auth::authorizeRequest(http::collectAuthHeaders(request), nowSeconds(), request.method,
+            request.target, Bytes(request.body.begin(), request.body.end()), settings_->get().admins, replay_);
+    } catch (const std::exception& error) {
+        bazarish::log::debug("a panel call over I2P was refused: {}", error.what());
+        return std::nullopt;
+    }
+}
+
+std::string HttpApi::adminLink(const std::string& tail) const
+{
+    return webLink(std::string(kServerAdminKind) + "d=" + manageAddress() + tail);
+}
+
+nlohmann::json HttpApi::inviteMade()
+{
+    const AdminInvite invite = invites_.issue(nowSeconds());
+    const std::string made = adminLink("&i=" + invite.secret);
+    return {{"link", made}, {"expiresAt", invite.expiresAt}, {"qr", qr::svg(made)}};
+}
+
+int HttpApi::bindManage()
+{
+    http::Server::Options inner;
+    inner.port = 0;
+    inner.threads = kManageThreads;
+    manage_ = std::make_unique<http::Server>(inner);
+    registerApi(*manage_, [this](const http::Request& request) { return signedAdmin(request); });
+    manage_->post("/api/admin/join", filled([this](const http::Request& request, http::Response& response) {
+        try {
+            const std::string fingerprint = auth::verifyRequest(http::collectAuthHeaders(request), nowSeconds(),
+                request.method, request.target, Bytes(request.body.begin(), request.body.end()), replay_);
+            const nlohmann::json body = bazarish::parseJson(request.body);
+            if (!invites_.take(body.value("invite", std::string()), nowSeconds())) {
+                throw std::runtime_error("the invite is used or has expired");
+            }
+            if (settings_->addAdmin(fingerprint)) {
+                bazarish::log::info("{} administers this panel now", fingerprint);
+            }
+            sendJson(response, nlohmann::json{{"ok", true}, {"you", fingerprint}});
+        } catch (const std::exception& error) {
+            bazarish::log::warn("an administrator invite was refused: {}", error.what());
+            sendError(response, 403, error.what());
+        }
+    }));
+    const int port = manage_->start();
+    if (port == 0) {
+        throw std::runtime_error("cannot open the loopback listener behind the management address");
+    }
+    return port;
+}
+
+void HttpApi::publish(i2p::Router& router, const i2p::Privacy privacy, const int managePort)
+{
+    front_ = std::make_unique<server::I2pFront>(router,
+        server::I2pFront::keysAt(std::filesystem::path(settings_->get().stateDir) / kManageKeysFile), privacy,
+        kManageLabel, managePort);
+    const std::string address = front_->address();
+    {
+        const std::lock_guard<std::mutex> lock(addressMutex_);
+        manageAddress_ = address;
+    }
+    bazarish::log::info("managed at {}", address);
+}
+
+std::string HttpApi::manageAddress() const
+{
+    const std::lock_guard<std::mutex> lock(addressMutex_);
+    return manageAddress_;
 }
 
 int HttpApi::bind(const std::string& host, const int port)
@@ -925,6 +1081,8 @@ int HttpApi::bind(const std::string& host, const int port)
     options.host = host;
     options.port = port;
     http_ = std::make_unique<http::Server>(options);
+    localToken_ = toHex(randomBytes(kLocalTokenBytes));
+    writePrivateFile(std::filesystem::path(settings_->get().stateDir) / kLocalTokenFile, localToken_);
     registerRoutes();
     try {
         return http_->start();
@@ -947,6 +1105,12 @@ void HttpApi::wait()
 void HttpApi::stop()
 {
     stopGate_.stop();
+    if (front_) {
+        front_->stop();
+    }
+    if (manage_) {
+        manage_->stop();
+    }
     if (http_) {
         http_->stop();
     }

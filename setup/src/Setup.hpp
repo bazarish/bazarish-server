@@ -71,6 +71,9 @@ Changed setGatewayAddress(const Layout& layout, const std::string& address);
 std::string gatewayLink(const Layout& layout);
 // Frees the gateway for the next account an invite brings in.
 Changed resetGatewayAdmin(const Layout& layout);
+Changed resetPanelAdmins(const Layout& layout);
+std::string portalUpstream(const Layout& layout);
+Changed setPortalAddress(const Layout& layout, const std::string& address, const std::string& previous);
 
 nlohmann::json status(const Layout& layout);
 

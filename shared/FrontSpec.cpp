@@ -114,7 +114,7 @@ bool isDnsName(const std::string& name)
     return !isIpLiteral(name);
 }
 
-FrontSpec frontSpecFrom(const nlohmann::json& body)
+FrontSpec frontSpecFrom(const nlohmann::json& body, const FrontRole role)
 {
     if (!body.is_object()) {
         throw std::invalid_argument("the front is not an object");
@@ -147,6 +147,15 @@ FrontSpec frontSpecFrom(const nlohmann::json& body)
     if (spec.tls == FrontTls::eLetsEncrypt && spec.port == kAcmeChallengePort) {
         throw std::invalid_argument("port 80 answers the Let's Encrypt challenge");
     }
+    if (role == FrontRole::ePortal) {
+        if (spec.tls == FrontTls::eNone) {
+            throw std::invalid_argument("a portal hands out its reseed over https only");
+        }
+        if (body.contains("cover") || body.contains("proxyTo")) {
+            throw std::invalid_argument("a portal's front shows the portal, not a cover");
+        }
+        return spec;
+    }
     const std::string cover = textField(body, "cover");
     if (cover == kCoverStub) {
         spec.cover = FrontCover::eStub;
@@ -170,11 +179,14 @@ nlohmann::json frontSpecJson(const FrontSpec& spec)
         {"tls", spec.tls == FrontTls::eLetsEncrypt ? kTlsLetsEncrypt
                 : spec.tls == FrontTls::eNone     ? kTlsNone
                                                   : kTlsSelfSigned},
-        {"cover", spec.cover == FrontCover::eProxy ? kCoverProxy
-                : spec.cover == FrontCover::eNotFound ? kCoverNotFound
-                                                      : kCoverStub},
     };
-    if (spec.cover == FrontCover::eProxy) {
+    if (!spec.cover.has_value()) {
+        return out;
+    }
+    out["cover"] = *spec.cover == FrontCover::eProxy ? kCoverProxy
+        : *spec.cover == FrontCover::eNotFound     ? kCoverNotFound
+                                                   : kCoverStub;
+    if (*spec.cover == FrontCover::eProxy) {
         out["proxyTo"] = spec.proxyTo;
     }
     return out;

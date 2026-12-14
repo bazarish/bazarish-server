@@ -4,6 +4,7 @@ add_library(bazarish_server_shared STATIC
     EventGate.cpp
     FrontSpec.cpp
     Health.cpp
+    FrontFiles.cpp
     I2pFront.cpp
     LogFeed.cpp
     LogRing.cpp

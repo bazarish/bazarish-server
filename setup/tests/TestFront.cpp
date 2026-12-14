@@ -84,6 +84,14 @@ try {
     CHECK(has(bazarish::setup::nginxSite(stub, kBasePath, "[::1]:8440", kCertificate, kPaths),
         "proxy_pass http://[::1]:8440;"));
 
+    const FrontSpec portal{"portal.example.org", 443, FrontTls::eLetsEncrypt, std::nullopt, {}};
+    const std::string portalSite = bazarish::setup::portalSite(portal, "127.0.0.1:8422", kCertificate, kPaths);
+    CHECK(has(portalSite, "listen 443 ssl;"));
+    CHECK(has(portalSite, "location / {\n        proxy_pass http://127.0.0.1:8422;"));
+    CHECK(has(portalSite, "root /var/lib/bazarish-front/acme;"));
+    CHECK(!has(portalSite, "cover"));
+    CHECK_THROWS(bazarish::setup::portalSite(portal, "127.0.0.1:8422", std::nullopt, kPaths));
+
     const testutil::ScratchDir scratch("front");
     const bazarish::setup::FrontCertificate named = bazarish::setup::frontSelfSigned(scratch.path() / "dns", stub);
     CHECK(namesSubject(named.certificate, "gw.example.org"));

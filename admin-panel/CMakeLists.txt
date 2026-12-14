@@ -27,6 +27,7 @@ add_library(bazarish_admin_lib STATIC
     src/Config.cpp
     src/PanelSettings.cpp
     src/AdminAuth.cpp
+    src/AdminInvites.cpp
     src/PanelSessions.cpp
     src/ServiceClient.cpp
     src/ServiceSync.cpp
@@ -57,6 +58,9 @@ target_compile_definitions(TestLoginPage
     PRIVATE BAZARISH_PANEL_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
 bazarish_server_test(TestPanelServices bazarish_admin_lib)
 target_compile_definitions(TestPanelServices
+    PRIVATE BAZARISH_PANEL_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
+bazarish_server_test(TestPanelManage bazarish_admin_lib)
+target_compile_definitions(TestPanelManage
     PRIVATE BAZARISH_PANEL_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
 bazarish_server_test(TestPanelLogs bazarish_admin_lib)
 target_compile_definitions(TestPanelLogs

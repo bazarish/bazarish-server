@@ -19,7 +19,7 @@ elif bazarish-setup ready "$kKind"; then
 fi
 if [ "$kKind" = gateway ] && [ "$(initSystem)" = systemd ]; then
     systemctl enable --now bazarish-gateway-front.path
-    if isFirstInstall "$@"; then
-        bazarish-setup gateway-invite
-    fi
+fi
+if [ "$kKind" = server-service ] && [ "$(initSystem)" = systemd ]; then
+    systemctl enable --now bazarish-portal-front.path
 fi

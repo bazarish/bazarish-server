@@ -55,6 +55,9 @@ JsonResult callJson(const ServiceEntry& service, const Identity& identity,
 
 std::string failureText(const JsonResult& result);
 
+JsonResult logsPage(const ServiceEntry& service, const Identity& identity, const tls::Credential& credential,
+    const std::string& pathAndQuery);
+
 // Held by the service until a line comes, so it waits longer than any other call.
 server::OpsExchange logsExchange(const ServiceEntry& service, const Identity& identity,
     const tls::Credential& credential, const std::string& pathAndQuery);

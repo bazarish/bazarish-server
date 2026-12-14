@@ -18,6 +18,7 @@ inline constexpr char kAccountApprove[] = "/v1/account/approve";
 inline constexpr char kAccountBan[] = "/v1/account/ban";
 inline constexpr char kAccountCard[] = "/v1/account/card";
 inline constexpr char kAccountLogs[] = "/v1/account/logs";
+inline constexpr char kAccountPortalFront[] = "/v1/account/portal-front";
 inline constexpr char kAccountQuota[] = "/v1/account/quota";
 inline constexpr char kAccountRestart[] = "/v1/account/restart";
 inline constexpr char kAccountSettings[] = "/v1/account/settings";
@@ -33,5 +34,6 @@ inline constexpr char kOpsLogs[] = "/logs";
 inline constexpr char kOpsRestart[] = "/restart";
 inline constexpr char kOpsRouter[] = "/router";
 inline constexpr char kOpsSettings[] = "/settings";
+inline constexpr char kOpsFront[] = "/front";
 
 }  // namespace bazarish::routes

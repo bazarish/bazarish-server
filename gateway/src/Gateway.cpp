@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "Gateway.hpp"
 
+#include <FrontFiles.hpp>
 #include <FrontSpec.hpp>
 #include <ServiceRoutes.hpp>
 #include <Health.hpp>
@@ -497,6 +498,23 @@ void Gateway::bindOps()
         [this](const http::Request& request) { return settingsChanged(request); });
     ops_->post(routes::kOpsRestart, [this](const http::Request& request) { return restart(request); });
     ops_->get(routes::kOpsRouter, [this](const http::Request& request) { return routerShown(request); });
+    ops_->get(routes::kOpsFront, [this](const http::Request& request) {
+        if (const std::optional<http::Response> refused = operatorRefusal(request); refused.has_value()) {
+            return *refused;
+        }
+        return http::Response{200, "application/json", {}, server::frontState(settings_.stateDir, server::kGatewayFront).dump()};
+    });
+    ops_->put(routes::kOpsFront, [this](const http::Request& request) {
+        if (const std::optional<http::Response> refused = operatorRefusal(request); refused.has_value()) {
+            return *refused;
+        }
+        try {
+            return http::Response{
+                200, "application/json", {}, server::frontRequested(settings_.stateDir, server::kGatewayFront, parseJson(request.body)).dump()};
+        } catch (const std::exception& error) {
+            return opsRefusal(400, error.what());
+        }
+    });
     logFeed_ = std::make_unique<server::LogFeed>(*ops_, routes::kOpsLogs, control_.logRing,
         [this](const http::Request& request) { return operatorRefusal(request); });
     ops_->start();

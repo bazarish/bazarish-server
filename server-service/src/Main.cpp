@@ -264,6 +264,7 @@ int main(const int argc, const char** argv)
     options.version = bazarish::kBuildVersion;
     options.operatorFingerprints = nodeConfig.operators;
     options.settings = settings;
+    options.stateDir = stateDir;
     options.logRing = logRing;
     const auto logins = std::make_shared<bazarish::service::LoginMailbox>();
     options.logins = logins;

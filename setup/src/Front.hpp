@@ -25,13 +25,16 @@ struct FrontCertificate {
 };
 
 // The certificate is absent exactly when the front is plain HTTP.
+std::string portalSite(const server::FrontSpec& spec, const std::string& portal,
+    const std::optional<FrontCertificate>& certificate, const FrontPaths& paths);
+
+// The certificate is absent exactly when the front is plain HTTP.
 std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
     const std::optional<FrontCertificate>& certificate, const FrontPaths& paths);
 
 // An ECDSA P-256 certificate naming the front: browsers and the clients' TLS take no Ed25519 one.
 FrontCertificate frontSelfSigned(const std::filesystem::path& directory, const server::FrontSpec& spec);
 
-// Takes the gateway's front.request, makes it the nginx site and answers in front.json or front.error.
-void frontApply(const Layout& layout, const FrontPaths& paths);
+Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const FrontPaths& portalPaths);
 
 }  // namespace bazarish::setup

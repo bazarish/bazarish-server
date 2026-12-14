@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -20,7 +21,32 @@ namespace {
 const char* const kKnownKinds[]
     = {kServerCoreKind, kServerServiceKind, kFacadeKind, kGatewayKind};
 
-const char* const kKnownKeys[] = {"admin", "state", "assets", "listen", "consumer", "services"};
+const char* const kKnownKeys[] = {"admin", "state", "assets", "listen", "consumer", "services", "reseed", "i2p"};
+const char* const kKnownI2pKeys[] = {"privacy", "sam"};
+
+void readI2p(const nlohmann::json& section, Config& config)
+{
+    for (const auto& item : section.items()) {
+        if (std::find(std::begin(kKnownI2pKeys), std::end(kKnownI2pKeys), item.key()) == std::end(kKnownI2pKeys)) {
+            throw std::runtime_error("unknown config key \"i2p." + item.key() + "\"");
+        }
+    }
+    if (section.contains("privacy")) {
+        const std::optional<i2p::Privacy> privacy = i2p::privacyFromString(section.at("privacy").get<std::string>());
+        if (!privacy.has_value()) {
+            throw std::runtime_error("\"i2p.privacy\" is none of minimal, middle, max");
+        }
+        config.privacy = *privacy;
+    }
+    if (section.contains("sam")) {
+        const nlohmann::json& sam = section.at("sam");
+        config.samHost = sam.at("host").get<std::string>();
+        config.samPort = sam.value("port", i2p::kDefaultSamControlPort);
+        if (config.samHost.empty()) {
+            throw std::runtime_error("\"i2p.sam\" names no host");
+        }
+    }
+}
 
 void requireKnownKeys(const nlohmann::json& json)
 {
@@ -139,6 +165,15 @@ Config Config::fromJson(const std::string& text)
 
     if (json.contains("services")) {
         config.services = servicesFromJson(json.at("services"));
+    }
+    for (const std::string& url : json.value("reseed", std::vector<std::string>())) {
+        if (!i2p::isReseedUrl(url)) {
+            throw std::runtime_error("\"reseed\" holds " + url + ", not an https URL");
+        }
+        config.reseedUrls.push_back(url);
+    }
+    if (json.contains("i2p")) {
+        readI2p(json.at("i2p"), config);
     }
 
     if (config.consumer.name.empty()) {

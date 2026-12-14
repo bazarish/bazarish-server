@@ -43,7 +43,7 @@ case $kLibrary in
             sqlcipher.tar.gz d8f9afcbc2f4b55e316ca4ada4425daf3d0b4aab25f45e11a802ae422b9f53a3
         cd "$kWork" && tar xf sqlcipher.tar.gz && cd "sqlcipher-$kSqlCipher"
         ./configure --prefix="$kPrefix" --enable-static --disable-shared --disable-tcl \
-            --enable-tempstore=yes CFLAGS="-DSQLITE_HAS_CODEC" LIBS="-lcrypto"
+            --enable-tempstore=yes CFLAGS="-DSQLITE_HAS_CODEC -DSQLITE_ENABLE_FTS5" LIBS="-lcrypto"
         make -j"$kJobs"
         make install
         ;;

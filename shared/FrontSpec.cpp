@@ -64,6 +64,17 @@ void checkProxy(const std::string& url)
     }
 }
 
+std::string bracketed(const std::string& host)
+{
+    if (!isIpv6Literal(host)) {
+        return host;
+    }
+    std::string text = "[";
+    text += host;
+    text += ']';
+    return text;
+}
+
 }  // namespace
 
 bool isIpLiteral(const std::string& name)
@@ -171,15 +182,19 @@ nlohmann::json frontSpecJson(const FrontSpec& spec)
 
 std::string hostPort(const std::string& host, const int port)
 {
-    return (isIpv6Literal(host) ? "[" + host + "]" : host) + ":" + std::to_string(port);
+    std::string text = bracketed(host);
+    text += ':';
+    text += std::to_string(port);
+    return text;
 }
 
 std::string frontAddress(const FrontSpec& spec)
 {
-    const char* const scheme = spec.tls == FrontTls::eNone ? kHttpScheme : kHttpsScheme;
-    std::string address = std::string(scheme) + (isIpv6Literal(spec.name) ? "[" + spec.name + "]" : spec.name);
+    std::string address = spec.tls == FrontTls::eNone ? kHttpScheme : kHttpsScheme;
+    address += bracketed(spec.name);
     if (spec.port != frontStandardPort(spec.tls)) {
-        address += ":" + std::to_string(spec.port);
+        address += ':';
+        address += std::to_string(spec.port);
     }
     return address;
 }

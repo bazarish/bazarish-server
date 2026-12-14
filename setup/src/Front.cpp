@@ -149,7 +149,12 @@ std::string requestText(const fs::path& request)
 
 std::string portSuffix(const int port)
 {
-    return port == kDefaultHttpsPort ? std::string() : ":" + std::to_string(port);
+    std::string suffix;
+    if (port != kDefaultHttpsPort) {
+        suffix += ':';
+        suffix += std::to_string(port);
+    }
+    return suffix;
 }
 
 std::string coverBlock(const server::FrontSpec& spec, const FrontPaths& paths)

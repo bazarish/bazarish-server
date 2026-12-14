@@ -87,9 +87,8 @@ int printInvite(const bazarish::gateway::Settings& settings)
     }
     const std::string link = bazarish::parseJson(answer.body).at("link").get<std::string>();
     std::printf("%s\n%s\n", bazarish::server::qrText(link).c_str(), link.c_str());
-    std::printf("\nOpen it in the Bazarish app (Settings, External gateway, Add your own server)\n"
-                "within %d minutes: the account that opens it administers this gateway.\n"
-                "It works once.\n",
+    std::printf("\nOpen it in the Bazarish app (account settings, My servers) within %d minutes:\n"
+                "the account that opens it administers this gateway. It works once.\n",
         static_cast<int>(bazarish::gateway::kAdminInviteSeconds / kSecondsPerMinute));
     return 0;
 }

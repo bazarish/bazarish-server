@@ -76,7 +76,9 @@ try {
             {"n", headers.at(auth::kHeaderNonce)},
             {"t", headers.at(auth::kHeaderTimestamp)},
             {"c", headers.at(auth::kHeaderSignatureClassical)},
-            {"p", headers.at(auth::kHeaderSignaturePq)}};
+            {"p", headers.at(auth::kHeaderSignaturePq)},
+            {"c2", headers.at(auth::kHeaderSignatureClassicalNext)},
+            {"p2", headers.at(auth::kHeaderSignaturePqNext)}};
         const std::string text = blob.dump();
         CHECK(panelAuth.login(challenge, toBase64(Bytes(text.begin(), text.end())), kNow)
             == owner.fingerprint());

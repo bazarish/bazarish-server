@@ -12,7 +12,6 @@ namespace bazarish::server {
 
 namespace {
 constexpr std::int64_t kSweepIntervalSeconds = 300;
-constexpr std::size_t kSessionIdChars = 32;
 constexpr std::uint64_t kHandleWindow = 64;
 constexpr std::size_t kJitterBytes = 2;
 constexpr std::size_t kMaxSessionsPerDevice = 32;
@@ -20,9 +19,9 @@ constexpr std::size_t kMaxSessions = 16384;
 }  // namespace
 
 std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretBytes& secret,
-    const std::int64_t now, std::int64_t& outExpiresUnix)
+    const auth::HashEra era, const std::int64_t now, std::int64_t& outExpiresUnix)
 {
-    const std::string id = toHex(sha256(secret.bytes())).substr(0, kSessionIdChars);
+    const std::string id = auth::sessionIdOf(secret, era);
     const std::int64_t span
         = auth::kSessionMaxLifetimeSeconds - auth::kSessionMinLifetimeSeconds;
     const Bytes draw = randomBytes(kJitterBytes);
@@ -31,7 +30,8 @@ std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretByt
     Session session;
     session.id = id;
     session.caller = caller;
-    session.key = auth::deriveSessionKey(secret, id);
+    session.key = auth::deriveSessionKey(secret, id, era);
+    session.era = era;
     session.secret = secret;
     session.expiresUnix = now + auth::kSessionMinLifetimeSeconds + jitter;
     {

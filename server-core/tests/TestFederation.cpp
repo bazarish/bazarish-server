@@ -199,6 +199,15 @@ try {
     }
 
     {
+        const Bytes older = deliveryPass(randomBytes(kDeliverySecretSize), std::string(52, 'c'));
+        CHECK(storage.registerPasses(alice, {legacyDeliveryPassHandle(older)}, kMaxPassesPerMailbox));
+        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-older", older);
+        CHECK(roundTrip(engine, sealed, payload, alice).delivered);
+        CHECK(storage.revokePasses(alice, {legacyDeliveryPassHandle(older)}) == 1);
+        std::fprintf(stderr, "TestFederation: a pass registered by its SHA-256 handle still delivers\n");
+    }
+
+    {
         const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-2",
             deliveryPass(randomBytes(kDeliverySecretSize), std::string(52, 'b')));
         const FederationDeliverResult result = roundTrip(engine, sealed, payload, alice);

@@ -174,7 +174,7 @@ nlohmann::json HttpApi::overviewOf(const std::string& user, const std::string& d
         {"devicesVersion", storage_.devicesVersion(user)},
     };
     const std::string shown = overview.dump();
-    overview[kVersionField] = toHex(sha256(Bytes(shown.begin(), shown.end())));
+    overview[kVersionField] = toHex(keyDigest(Bytes(shown.begin(), shown.end())));
     return overview;
 }
 

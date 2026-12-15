@@ -463,13 +463,13 @@ try {
                   .expiresUnix
             > 0);
 
-        const std::string sessionId = toHex(sha256(secret.bytes())).substr(0, 32);
-        const SecretBytes sessionKey = auth::deriveSessionKey(secret, sessionId);
+        const std::string sessionId = toHex(keyDigest(secret.bytes())).substr(0, 32);
+        const SecretBytes sessionKey = auth::deriveSessionKey(secret, sessionId, auth::HashEra::eKeyDigest);
         const auto maced = [&](const std::uint64_t seq, const std::string& method,
                                const std::string& path, const std::string& body) {
             const auth::Headers headers = auth::macRequest(auth::sessionHandle(secret, seq),
                 sessionKey, seq, static_cast<std::int64_t>(std::time(nullptr)), method, path,
-                Bytes(body.begin(), body.end()));
+                Bytes(body.begin(), body.end()), auth::HashEra::eKeyDigest);
             return Headers(headers.begin(), headers.end());
         };
         CHECK(call(port, "GET", "/v1/messaging/overview",

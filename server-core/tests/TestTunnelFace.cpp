@@ -102,9 +102,39 @@ try {
     const tunnel::Welcome opened
         = tunnel::openWelcome(Bytes(welcome.body.begin(), welcome.body.end()), replyKey);
     CHECK(opened.expiresUnix > nowSeconds());
+    CHECK(opened.era == auth::HashEra::eKeyDigest);
 
-    const std::string id = toHex(sha256(secret.bytes())).substr(0, 32);
-    const SecretBytes tunnelKey = tunnel::deriveTunnelKey(secret, id);
+    {
+        const SecretBytes oldSecret(randomBytes(32));
+        tunnel::Hello old;
+        old.secret = oldSecret;
+        old.replyKeyDer = replyKey.publicDer();
+        old.era = auth::HashEra::eSha256;
+        old.signature = auth::signDeviceRequest(alice.device, nowSeconds(), tunnel::kHelloMethod,
+            tunnel::kHelloPath, tunnel::helloSigned(oldSecret, serverIdentity.fingerprint()).bytes());
+        old.signature.erase(auth::kHeaderSignatureClassicalNext);
+        old.signature.erase(auth::kHeaderSignaturePqNext);
+        const http::ClientResponse answered
+            = post(tunnel::sealHello(old, Key::fromPublicDer(serverSealing.publicDer())));
+        CHECK(tunnel::openWelcome(Bytes(answered.body.begin(), answered.body.end()), replyKey).era
+            == auth::HashEra::eSha256);
+        const SecretBytes oldKey = tunnel::deriveTunnelKey(
+            oldSecret, toHex(sha256(oldSecret.bytes())).substr(0, 32), auth::HashEra::eSha256);
+        tunnel::Request inner;
+        inner.method = "GET";
+        inner.path = tunnel::kServerCardPath;
+        const std::string oldHandle = auth::sessionHandle(oldSecret, 1);
+        const http::ClientResponse carried
+            = post(tunnel::carry(oldHandle, oldKey, tunnel::Direction::eRequest, tunnel::encodeRequest(inner)));
+        CHECK(tunnel::decodeResponse(tunnel::open(Bytes(carried.body.begin(), carried.body.end()), oldKey,
+                                         tunnel::Direction::eAnswer, oldHandle))
+                  .status
+            == 200);
+        std::fprintf(stderr, "TestTunnelFace: a client from before keyDigest still opens a tunnel\n");
+    }
+
+    const std::string id = toHex(keyDigest(secret.bytes())).substr(0, 32);
+    const SecretBytes tunnelKey = tunnel::deriveTunnelKey(secret, id, auth::HashEra::eKeyDigest);
 
     std::uint64_t seq = 0;
     std::string handle;

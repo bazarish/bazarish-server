@@ -101,7 +101,9 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
             return fail(ErrorCode::eContactRequestTooLarge,
                 "contact request exceeds " + std::to_string(kMaxContactRequestBytes) + " bytes");
         }
-    } else if (!storage_.hasPass(mailbox, sha256(pass))) {
+    } else if (!storage_.hasPass(mailbox, keyDigest(pass))
+        // TEMP until 2026-12-25: a client from before keyDigest registered only the SHA-256 handle.
+        && !storage_.hasPass(mailbox, sha256(pass))) {
         bazarish::log::debug("delivery refused: pass {}... unknown for {} on {}, id {}",
             toHex(pass).substr(0, kRefusedPassPrefixChars), bazarish::log::redact(mailbox),
             bazarish::log::redact(owner),
@@ -120,7 +122,7 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
             "of its own");
     }
 
-    if (deliveryClass == kContentDeliveryClass && !mailPerPass_.allow(toHex(sha256(pass)), now)) {
+    if (deliveryClass == kContentDeliveryClass && !mailPerPass_.allow(toHex(keyDigest(pass)), now)) {
         return fail(ErrorCode::eContactRateLimited,
             "this correspondent is sending more than " + std::to_string(kMailPerPassPerMinute)
                 + " messages a minute - try again shortly");

@@ -19,7 +19,7 @@ bool ContactSources::admit(
         return true;
     }
     const std::string pair = owner + '\n' + source;
-    const std::string key = toHex(sha256(Bytes(pair.begin(), pair.end())));
+    const std::string key = toHex(keyDigest(Bytes(pair.begin(), pair.end())));
     const std::lock_guard<std::mutex> lock(mutex_);
     if (now - sweptAt_ >= kSecondsPerHour) {
         sweep(now);

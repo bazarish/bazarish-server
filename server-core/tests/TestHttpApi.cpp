@@ -66,10 +66,11 @@ Headers operatorHeaders(const Identity& identity, const std::string& method,
 }
 
 Bytes sealEnvelope(const Key& serverSealingPublic, const std::string& mailbox,
-    const std::string& deliveryId, const Bytes& pass)
+    const std::string& deliveryId, const Bytes& pass, const Bytes& payload)
 {
-    return sealDeliveryEnvelope(
-        DeliveryEnvelope{"content", mailbox, deliveryId, pass}, serverSealingPublic);
+    return sealDeliveryEnvelope(DeliveryEnvelope{"content", mailbox, deliveryId, pass, keyDigest(payload),
+                                    randomBytes(kDeliveryAnswerKeyBytes)},
+        serverSealingPublic);
 }
 
 }  // namespace
@@ -321,7 +322,7 @@ try {
     }
 
     const Bytes payload = {'e', '2', 'e', '-', 'b', 'l', 'o', 'b'};
-    const Bytes envelope = sealEnvelope(sealingPublic, alice.fingerprint(), "msg-1", passForBob);
+    const Bytes envelope = sealEnvelope(sealingPublic, alice.fingerprint(), "msg-1", passForBob, payload);
     const Key engineSealing = Key::fromPrivatePem(serverSealing.privatePem());
     CHECK(engine.deliver(envelope, payload, kNow, engineSealing, alice.fingerprint(), {}).delivered);
     CHECK(storage.passCount(alice.fingerprint()) == 2);
@@ -332,7 +333,7 @@ try {
         storage.setUserQuota(alice.fingerprint(), heavy.size() * 2);
         const std::size_t before = storage.passCount(alice.fingerprint());
 
-        const Bytes admitted = sealEnvelope(sealingPublic, alice.fingerprint(), "msg-heavy", passForBob);
+        const Bytes admitted = sealEnvelope(sealingPublic, alice.fingerprint(), "msg-heavy", passForBob, heavy);
         CHECK(engine.deliver(admitted, heavy, kNow, engineSealing, alice.fingerprint(), {}).delivered);
         CHECK(storage.passCount(alice.fingerprint()) == before);
         storage.ackBlob(alice.fingerprint(), "msg-heavy", aliceDev.id());
@@ -751,7 +752,7 @@ try {
         const std::string path = "/v1/messaging/account?user=" + alice.fingerprint();
         const Bytes payload = {'l', 'a', 's', 't'};
         CHECK(engine
-                  .deliver(sealEnvelope(sealingPublic, alice.fingerprint(), "msg-last", passForBob),
+                  .deliver(sealEnvelope(sealingPublic, alice.fingerprint(), "msg-last", passForBob, payload),
                       payload, kNow, engineSealing, alice.fingerprint(), {})
                   .delivered);
         CHECK(storage.usage(alice.fingerprint()) > 0);

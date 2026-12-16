@@ -32,6 +32,7 @@ public:
         std::string errorCode;
         std::string errorMessage;
         std::string deliveryId;
+        Bytes answerKey;
     };
 
     Outcome deliver(const Bytes& sealed, const Bytes& payload, std::int64_t now,

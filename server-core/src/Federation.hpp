@@ -26,14 +26,11 @@ struct HeldCard {
 };
 using GetCardFn = std::function<std::optional<HeldCard>(const std::string& fingerprint)>;
 
-using SignAckFn = std::function<void(
-    const std::string& deliveryId, Bytes& outSignerPublicDer, Bytes& outSignature)>;
-
 void federationServeFrame(const std::string& headerLine,
     const std::function<Bytes(std::size_t)>& readPayload,
     const std::function<void(const std::string&)>& writeReply, DeliveryEngine& engine,
     std::int64_t now, const Key& sealingKey, const std::string& owner, const GetCardFn& getCard,
-    const SignAckFn& signAck, const std::string& peer);
+    const std::string& peer);
 
 inline constexpr std::size_t kDiscardChunkBytes = 64 * 1024;
 inline constexpr std::size_t kMaxDiscardBytes = 4 * kMaxMessagePayloadBytes;
@@ -41,7 +38,7 @@ inline constexpr std::size_t kMaxDiscardBytes = 4 * kMaxMessagePayloadBytes;
 template <class Stream>
 void federationServeOnce(Stream& stream, DeliveryEngine& engine, const std::int64_t now,
     const std::string& peerDest, const Key& sealingKey, const std::string& owner,
-    const GetCardFn& getCard, const SignAckFn& signAck)
+    const GetCardFn& getCard)
 {
     detail::FrameReader<Stream> reader(stream);
     try {
@@ -68,7 +65,7 @@ void federationServeOnce(Stream& stream, DeliveryEngine& engine, const std::int6
             return payload;
         },
         [&stream](const std::string& line) { detail::writeFederationHeaderLine(stream, line); },
-            engine, now, sealingKey, owner, getCard, signAck, peerDest);
+            engine, now, sealingKey, owner, getCard, peerDest);
     } catch (const std::exception& error) {
         bazarish::log::warn("serving a federation frame failed: {}", error.what());
         detail::writeFederationHeaderLine(stream,

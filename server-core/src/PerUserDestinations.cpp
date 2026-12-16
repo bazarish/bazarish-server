@@ -270,15 +270,13 @@ void PerUserDestinations::serveLoop(Destination& destination, const std::string&
         }
         try {
             std::shared_ptr<Key> serving;
-            std::shared_ptr<Key> signingKey;
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
                 serving = destination.sealingKey;
-                signingKey = destination.signingKey;
             }
             watchStream(stream);
             federationServeOnce(*stream, engine_, nowSeconds(), peer, *serving, userFp,
-                getCard_, ackSignerFor(signingKey));
+                getCard_);
             unwatchStream(stream);
         } catch (const std::exception& error) {
             unwatchStream(stream);
@@ -488,16 +486,6 @@ std::vector<std::string> PerUserDestinations::served() const
         }
     }
     return hosts;
-}
-
-SignAckFn PerUserDestinations::ackSignerFor(std::shared_ptr<Key> signingKey)
-{
-    return [signingKey = std::move(signingKey)](const std::string& deliveryId,
-               Bytes& outSignerPublicDer, Bytes& outSignature) {
-        const Bytes signedBytes = deliveryAckInput(deliveryId);
-        outSignature = bazarish::sign(*signingKey, signedBytes);
-        outSignerPublicDer = signingKey->publicDer();
-    };
 }
 
 std::optional<PerUserDestinations::DirectTarget> PerUserDestinations::directTargetFor(

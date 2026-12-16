@@ -54,6 +54,8 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
     } catch (const std::exception&) {
         return fail(ErrorCode::eDeliveryRejected, "envelope rejected");
     }
+    outcome.answerKey = envelope.answerKey;
+    outcome.deliveryId = envelope.deliveryId;
     if (envelope.deliveryClass == kContentDeliveryClass && !envelope.pass.has_value()) {
         return fail(ErrorCode::eDeliveryRejected, "envelope rejected");
     }
@@ -114,6 +116,9 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
     if (payload.size() > kMaxMessagePayloadBytes) {
         return fail(ErrorCode::eMessageTooLarge,
             "a message may carry at most " + std::to_string(kMaxMessagePayloadBytes) + " bytes");
+    }
+    if (keyDigest(payload) != envelope.payloadDigest) {
+        return fail(ErrorCode::eDeliveryRejected, "the payload is not the one its envelope names");
     }
 
     if (deliveryClass == kContactDeliveryClass && !contactSources_.admit(owner, peer, now)) {

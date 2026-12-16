@@ -41,10 +41,12 @@ constexpr std::size_t kAccountIdBytes = 32;
 
 const std::string kWatch = nlohmann::json({{"watch", true}}).dump() + "\n";
 
-Bytes contactRequest(const Key& servingPublic, const std::string& mailbox, const std::string& id)
+Bytes contactRequest(const Key& servingPublic, const std::string& mailbox, const std::string& id, const Bytes& payload)
 {
-    return bazarish::sealDeliveryEnvelope(
-        bazarish::DeliveryEnvelope{"contact", mailbox, id, std::nullopt}, servingPublic);
+    return bazarish::sealDeliveryEnvelope(bazarish::DeliveryEnvelope{"contact", mailbox, id, std::nullopt,
+                                              bazarish::keyDigest(payload),
+                                              bazarish::randomBytes(bazarish::kDeliveryAnswerKeyBytes)},
+        servingPublic);
 }
 
 std::vector<std::string> listed(TlsPipe& pipe)
@@ -182,7 +184,7 @@ try {
         const std::unique_ptr<TlsPipe> first
             = streamTo(port, server, gateway, aliceServed.dest, "first-sender");
         CHECK(answeredOk(*first));
-        CHECK(deliver(*first, contactRequest(servingPublic, alice, "via-gateway-1"), payload)
+        CHECK(deliver(*first, contactRequest(servingPublic, alice, "via-gateway-1", payload), payload)
                   .delivered);
     }
     {
@@ -190,7 +192,7 @@ try {
             = streamTo(port, server, gateway, aliceServed.dest, "first-sender");
         CHECK(answeredOk(*again));
         const FederationDeliverResult limited
-            = deliver(*again, contactRequest(servingPublic, alice, "via-gateway-2"), payload);
+            = deliver(*again, contactRequest(servingPublic, alice, "via-gateway-2", payload), payload);
         CHECK(!limited.delivered);
         CHECK(limited.errorCode == "CONTACT_RATE_LIMITED");
     }
@@ -198,7 +200,7 @@ try {
         const std::unique_ptr<TlsPipe> other
             = streamTo(port, server, gateway, aliceServed.dest, "second-sender");
         CHECK(answeredOk(*other));
-        CHECK(deliver(*other, contactRequest(servingPublic, alice, "via-gateway-2"), payload)
+        CHECK(deliver(*other, contactRequest(servingPublic, alice, "via-gateway-2", payload), payload)
                   .delivered);
     }
 

@@ -19,7 +19,7 @@ void federationServeFrame(const std::string& headerLine,
     const std::function<Bytes(std::size_t)>& readPayload,
     const std::function<void(const std::string&)>& writeReply, DeliveryEngine& engine,
     const std::int64_t now, const Key& sealingKey, const std::string& owner,
-    const GetCardFn& getCard, const SignAckFn& signAck, const std::string& peer)
+    const GetCardFn& getCard, const std::string& peer)
 {
     const nlohmann::json header = bazarish::parseJson(headerLine);
     const std::string op = header.at("op").get<std::string>();
@@ -36,13 +36,10 @@ void federationServeFrame(const std::string& headerLine,
             reply["errorCode"] = outcome.errorCode;
             reply["errorMessage"] = outcome.errorMessage;
         }
-        if (outcome.delivered && !outcome.deliveryId.empty()) {
-            Bytes signerPublicDer;
-            Bytes signature;
-            signAck(outcome.deliveryId, signerPublicDer, signature);
+        if (!outcome.answerKey.empty()) {
             reply["deliveryId"] = outcome.deliveryId;
-            reply["signerPub"] = toBase64(signerPublicDer);
-            reply["sig"] = toBase64(signature);
+            reply["mac"] = deliveryAnswerMac(outcome.answerKey, outcome.deliveryId, outcome.delivered,
+                outcome.delivered ? std::string() : outcome.errorCode);
         }
         writeReply(reply.dump());
         return;

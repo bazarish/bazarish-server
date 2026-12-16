@@ -84,12 +84,30 @@ struct SocketStream {
     }
 };
 
-Bytes makeSealed(const Key& sealingPublic, const std::string& kind,
+struct Pending {
+    Bytes toDer;
+    DeliveryEnvelope envelope;
+};
+
+Pending makeSealed(const Key& sealingPublic, const std::string& kind,
     const std::string& mailbox, const std::string& deliveryId, const Bytes& pass)
 {
-    return sealDeliveryEnvelope(DeliveryEnvelope{kind, mailbox, deliveryId,
-                                    kind == "content" ? std::optional<Bytes>(pass) : std::nullopt},
-        sealingPublic);
+    return Pending{sealingPublic.publicDer(), DeliveryEnvelope{kind, mailbox, deliveryId,
+                                      kind == "content" ? std::optional<Bytes>(pass) : std::nullopt, {}, {}}};
+}
+
+const Bytes& answerKey()
+{
+    static const Bytes key = randomBytes(kDeliveryAnswerKeyBytes);
+    return key;
+}
+
+Bytes sealWith(const Pending& pending, const Bytes& payload)
+{
+    DeliveryEnvelope envelope = pending.envelope;
+    envelope.payloadDigest = keyDigest(payload);
+    envelope.answerKey = answerKey();
+    return sealDeliveryEnvelope(envelope, Key::fromPublicDer(pending.toDer));
 }
 
 const Key& servingKey()
@@ -98,19 +116,7 @@ const Key& servingKey()
     return key;
 }
 
-const Key& ackKey()
-{
-    static const Key key = Key::generateSigning();
-    return key;
-}
-
-void signAck(const std::string& deliveryId, Bytes& outPub, Bytes& outSig)
-{
-    outSig = bazarish::sign(ackKey(), deliveryAckInput(deliveryId));
-    outPub = ackKey().publicDer();
-}
-
-FederationDeliverResult roundTrip(DeliveryEngine& engine, const Bytes& sealed, const Bytes& payload,
+FederationDeliverResult roundTrip(DeliveryEngine& engine, const Pending& pending, const Bytes& payload,
     const std::string& owner, const std::string& peer = std::string(),
     const Key& sealingKey = servingKey())
 {
@@ -120,12 +126,14 @@ FederationDeliverResult roundTrip(DeliveryEngine& engine, const Bytes& sealed, c
     SocketStream clientStream(fds[1]);
 
     std::thread serverThread([&engine, &serverStream, &sealingKey, &owner, &peer]() {
-        federationServeOnce(
-            serverStream, engine, kNow, peer, sealingKey, owner, GetCardFn{}, signAck);
+        federationServeOnce(serverStream, engine, kNow, peer, sealingKey, owner, GetCardFn{});
     });
     const FederationDeliverResult result
-        = federationSendDeliver(clientStream, sealed, payload);
+        = federationSendDeliver(clientStream, sealWith(pending, payload), payload);
     serverThread.join();
+    if (!result.deliveryId.empty()) {
+        CHECK(deliveryAnswerHolds(answerKey(), result));
+    }
     return result;
 }
 
@@ -146,7 +154,7 @@ FederationFetchResult roundTripCard(DeliveryEngine& engine, const CardFetchQuery
 
     std::thread serverThread([&engine, &serverStream, &getCard, &owner]() {
         federationServeOnce(
-            serverStream, engine, kNow, std::string(), servingKey(), owner, getCard, signAck);
+            serverStream, engine, kNow, std::string(), servingKey(), owner, getCard);
     });
     FederationFetchResult result
         = federationSendFetch(clientStream, "card", sealedCardQuery(query, cardKey));
@@ -178,7 +186,7 @@ try {
     const Bytes payload = {'f', 'e', 'd', '-', 'b', 'l', 'o', 'b'};
 
     {
-        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-1", pass);
+        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-1", pass);
         const FederationDeliverResult result = roundTrip(engine, sealed, payload, alice);
         CHECK(result.delivered);
         CHECK(storage.passCount(alice) == 1);
@@ -186,14 +194,14 @@ try {
     }
 
     for (int i = 0; i < 100; ++i) {
-        const Bytes sealed = makeSealed(
+        const Pending sealed = makeSealed(
             sealingPublic, "content", alice, "fmsg-again-" + std::to_string(i), pass);
         CHECK(roundTrip(engine, sealed, payload, alice).delivered);
     }
     CHECK(storage.passCount(alice) == 1);
 
     {
-        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-1", pass);
+        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-1", pass);
         const FederationDeliverResult result = roundTrip(engine, sealed, payload, alice);
         CHECK(result.delivered);
     }
@@ -201,14 +209,14 @@ try {
     {
         const Bytes older = deliveryPass(randomBytes(kDeliverySecretSize), std::string(52, 'c'));
         CHECK(storage.registerPasses(alice, {legacyDeliveryPassHandle(older)}, kMaxPassesPerMailbox));
-        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-older", older);
+        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-older", older);
         CHECK(roundTrip(engine, sealed, payload, alice).delivered);
         CHECK(storage.revokePasses(alice, {legacyDeliveryPassHandle(older)}) == 1);
         std::fprintf(stderr, "TestFederation: a pass registered by its SHA-256 handle still delivers\n");
     }
 
     {
-        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-2",
+        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-2",
             deliveryPass(randomBytes(kDeliverySecretSize), std::string(52, 'b')));
         const FederationDeliverResult result = roundTrip(engine, sealed, payload, alice);
         CHECK(!result.delivered);
@@ -216,7 +224,7 @@ try {
     }
 
     {
-        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-huge", pass);
+        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-huge", pass);
         const FederationDeliverResult result
             = roundTrip(engine, sealed, Bytes(bazarish::kMaxMessagePayloadBytes + 1, 0x55), alice);
         CHECK(!result.delivered);
@@ -225,10 +233,10 @@ try {
 
     {
         const Bytes stranger = deliveryPass(randomBytes(kDeliverySecretSize), std::string(52, 'z'));
-        const Bytes small
+        const Pending small
             = makeSealed(sealingPublic, "content", alice, "fmsg-probe-small", stranger);
         const FederationDeliverResult refusedSmall = roundTrip(engine, small, payload, alice);
-        const Bytes huge = makeSealed(sealingPublic, "content", alice, "fmsg-probe-huge", stranger);
+        const Pending huge = makeSealed(sealingPublic, "content", alice, "fmsg-probe-huge", stranger);
         const FederationDeliverResult refusedHuge
             = roundTrip(engine, huge, Bytes(bazarish::kMaxMessagePayloadBytes + 1, 0x55), alice);
         CHECK(!refusedSmall.delivered);
@@ -239,7 +247,7 @@ try {
 
     {
         const std::string newcomer = toBase32(Bytes(32, 0x66));
-        const Bytes sealed = makeSealed(sealingPublic, "contact", newcomer, "freq-big", {});
+        const Pending sealed = makeSealed(sealingPublic, "contact", newcomer, "freq-big", {});
         const FederationDeliverResult result = roundTrip(engine, sealed,
             Bytes(bazarish::kMaxContactRequestBytes + 1, 0x55), newcomer);
         CHECK(!result.delivered);
@@ -248,7 +256,7 @@ try {
 
     {
         storage.setUserQuota(alice, kTinyQuotaBytes);
-        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-full", pass);
+        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-full", pass);
         const FederationDeliverResult result
             = roundTrip(engine, sealed, Bytes(kTinyQuotaBytes * 2, 0x77), alice);
         CHECK(!result.delivered);
@@ -258,7 +266,7 @@ try {
     }
 
     {
-        const Bytes sealed = makeSealed(sealingPublic, "contact", alice, "freq-1", {});
+        const Pending sealed = makeSealed(sealingPublic, "contact", alice, "freq-1", {});
         const FederationDeliverResult result = roundTrip(engine, sealed, Bytes(100, 0x33), alice);
         CHECK(result.delivered);
         CHECK(storage.getBlob(alice, "freq-1").size() == 100);
@@ -266,7 +274,7 @@ try {
 
     {
         storage.registerClient(alice, "client01", "install1", {}, {}, nowSeconds());
-        const Bytes sealed = makeSealed(sealingPublic, "contact", alice, "freq-replay", {});
+        const Pending sealed = makeSealed(sealingPublic, "contact", alice, "freq-replay", {});
 
         CHECK(roundTrip(engine, sealed, Bytes(100, 0x44), alice).delivered);
         CHECK(storage.hasBlob(alice, "freq-replay"));
@@ -280,7 +288,7 @@ try {
 
     {
         const Key wrong = Key::generateSealing();
-        const Bytes sealed = makeSealed(Key::fromPublicDer(wrong.publicDer()), "content", alice,
+        const Pending sealed = makeSealed(Key::fromPublicDer(wrong.publicDer()), "content", alice,
             "fmsg-3", pass);
         const FederationDeliverResult result = roundTrip(engine, sealed, payload, alice);
         CHECK(!result.delivered);
@@ -289,12 +297,12 @@ try {
 
     {
         const Key destKey = Key::generateSealing();
-        const Bytes sealed
+        const Pending sealed
             = makeSealed(Key::fromPublicDer(destKey.publicDer()), "content", alice, "fdest-1", pass);
         CHECK(roundTrip(engine, sealed, Bytes(50, 0x55), alice, {}, destKey).delivered);
         CHECK(storage.getBlob(alice, "fdest-1").size() == 50);
 
-        const Bytes sealedHome
+        const Pending sealedHome
             = makeSealed(Key::fromPublicDer(destKey.publicDer()), "content", alice, "fdest-2", pass);
         CHECK(!roundTrip(engine, sealedHome, Bytes(50, 0x55), alice).delivered);
     }
@@ -331,7 +339,7 @@ try {
         const std::string crowded = toBase32(Bytes(32, 0x45));
         const Bytes payload(64, 0x41);
         const auto ask = [&](const std::string& id, const std::int64_t at) {
-            return engine.deliver(makeSealed(sealingPublic, "contact", crowded, id, {}), payload,
+            return engine.deliver(sealWith(makeSealed(sealingPublic, "contact", crowded, id, {}), payload), payload,
                 at, servingKey(), crowded, std::string());
         };
         std::int64_t at = kNow;
@@ -348,9 +356,10 @@ try {
     {
         const std::string full = toBase32(Bytes(32, 0x46));
         storage.setUserQuota(full, kTinyQuotaBytes);
+        const Bytes tooBig(kTinyQuotaBytes + 1, 0x41);
         const DeliveryEngine::Outcome refused = engine.deliver(
-            makeSealed(sealingPublic, "contact", full, "into-full", {}),
-            Bytes(kTinyQuotaBytes + 1, 0x41), kNow, servingKey(), full, std::string());
+            sealWith(makeSealed(sealingPublic, "contact", full, "into-full", {}), tooBig), tooBig, kNow, servingKey(),
+            full, std::string());
         CHECK(!refused.delivered);
         CHECK(refused.errorCode == "CONTACT_RATE_LIMITED");
     }
@@ -362,7 +371,7 @@ try {
             return makeSealed(sealingPublic, "contact", to, id, {});
         };
         const std::string firstTo = toBase32(Bytes(32, 0x80));
-        const Bytes first = request(firstTo, "source-first");
+        const Pending first = request(firstTo, "source-first");
         CHECK(roundTrip(engine, first, payload, firstTo, source).delivered);
         CHECK(roundTrip(engine, first, payload, firstTo, source).delivered);
 
@@ -378,13 +387,13 @@ try {
         CHECK(roundTrip(engine, request(secondTo, "source-second"), payload, secondTo, source)
                   .delivered);
 
-        const Bytes later = request(firstTo, "source-later");
+        const Pending later = request(firstTo, "source-later");
         CHECK(!engine
-                   .deliver(later, payload, kNow + kContactSourceMemorySeconds - 1, servingKey(),
+                   .deliver(sealWith(later, payload), payload, kNow + kContactSourceMemorySeconds - 1, servingKey(),
                        firstTo, source)
                    .delivered);
         CHECK(engine
-                  .deliver(later, payload, kNow + kContactSourceMemorySeconds, servingKey(),
+                  .deliver(sealWith(later, payload), payload, kNow + kContactSourceMemorySeconds, servingKey(),
                       firstTo, source)
                   .delivered);
         CHECK(roundTrip(engine, makeSealed(sealingPublic, "content", alice, "source-mail", pass),
@@ -401,7 +410,7 @@ try {
             alice, {deliveryPassHandle(busy), deliveryPassHandle(quiet)}, kMaxPassesPerMailbox));
         const Bytes payload(16, 0x42);
         const auto mail = [&](const Bytes& with, const std::string& id, const std::int64_t at) {
-            return engine.deliver(makeSealed(sealingPublic, "content", alice, id, with), payload,
+            return engine.deliver(sealWith(makeSealed(sealingPublic, "content", alice, id, with), payload), payload,
                 at, servingKey(), alice, "bot.b32.i2p");
         };
         for (std::size_t i = 0; i < kMailPerPassPerMinute; ++i) {
@@ -418,7 +427,7 @@ try {
     {
         const std::string stranger = toBase32(Bytes(32, 0x33));
         const Bytes payload(64, 0x41);
-        const Bytes sealedForStranger
+        const Pending sealedForStranger
             = makeSealed(sealingPublic, "contact", stranger, "wrong-dest", {});
         const FederationDeliverResult answered
             = roundTrip(engine, sealedForStranger, payload, alice);
@@ -491,17 +500,33 @@ try {
     }
 
     {
-        const Bytes sealed = makeSealed(sealingPublic, "content", alice, "fmsg-signed", pass);
+        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-answered", pass);
         const FederationDeliverResult result = roundTrip(engine, sealed, payload, alice);
         CHECK(result.delivered);
-        CHECK(result.deliveryId == "fmsg-signed");
-        CHECK(result.signerPublicDer == ackKey().publicDer());
-        const Bytes signedBytes = deliveryAckInput(result.deliveryId);
-        CHECK(bazarish::verify(
-            Key::fromPublicDer(result.signerPublicDer), signedBytes, result.signature));
-        const Key other = Key::generateSigning();
-        CHECK(!bazarish::verify(Key::fromPublicDer(other.publicDer()), signedBytes,
-            result.signature));
+        CHECK(result.deliveryId == "fmsg-answered");
+        CHECK(deliveryAnswerHolds(answerKey(), result));
+        CHECK(!deliveryAnswerHolds(randomBytes(kDeliveryAnswerKeyBytes), result));
+        FederationDeliverResult turned = result;
+        turned.delivered = false;
+        turned.errorCode = "MAILBOX_FULL";
+        CHECK(!deliveryAnswerHolds(answerKey(), turned));
+
+        const Pending swapped = makeSealed(sealingPublic, "content", alice, "fmsg-swapped", pass);
+        Bytes other = payload;
+        other.push_back(0x01);
+        int fds[2];
+        CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+        SocketStream serverStream(fds[0]);
+        SocketStream clientStream(fds[1]);
+        std::thread serverThread([&engine, &serverStream, &alice]() {
+            federationServeOnce(serverStream, engine, kNow, std::string(), servingKey(), alice, GetCardFn{});
+        });
+        const FederationDeliverResult refused = federationSendDeliver(clientStream, sealWith(swapped, payload), other);
+        serverThread.join();
+        CHECK(!refused.delivered);
+        CHECK(refused.errorCode == "DELIVERY_REJECTED");
+        CHECK(deliveryAnswerHolds(answerKey(), refused));
+        CHECK(!storage.hasBlob(alice, "fmsg-swapped"));
     }
 
     {
@@ -511,7 +536,7 @@ try {
         SocketStream clientStream(fds[1]);
         std::thread serverThread([&engine, &serverStream, &alice]() {
             federationServeOnce(
-                serverStream, engine, kNow, std::string(), servingKey(), alice, GetCardFn{}, signAck);
+                serverStream, engine, kNow, std::string(), servingKey(), alice, GetCardFn{});
         });
         const std::string truncated = "{\"op\":\"deli";
         CHECK(::write(fds[1], truncated.data(), truncated.size())

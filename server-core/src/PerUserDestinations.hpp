@@ -78,7 +78,7 @@ public:
         }
         pipe.closeAfter(std::chrono::seconds(kServeDeadlineSeconds));
         federationServeOnce(pipe, engine_, nowSeconds(), from, *target->sealing, target->owner,
-            getCard_, ackSignerFor(target->signing));
+            getCard_);
         return true;
     }
 
@@ -104,7 +104,6 @@ private:
         std::unique_ptr<bazarish::i2p::EndpointWatch> readyWatch;
     };
 
-    static SignAckFn ackSignerFor(std::shared_ptr<Key> signingKey);
     void bringUp(const std::string& userFp, const std::string& transientB64,
         std::int64_t expiresUnix, const std::string& sealingKeyPem,
         const std::string& signingKeyPem);

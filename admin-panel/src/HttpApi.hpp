@@ -9,6 +9,7 @@
 
 #include <bazarish/Auth.hpp>
 #include <bazarish/I2p.hpp>
+#include <bazarish/SealedPeer.hpp>
 #include <bazarish/Tls.hpp>
 #include "PanelSessions.hpp"
 
@@ -40,6 +41,7 @@ namespace bazarish::admin {
 
 inline constexpr char kManageKeysFile[] = "manage.keys";
 inline constexpr char kLocalTokenFile[] = "manage.token";
+inline constexpr char kManageNodeKeyFile[] = "manage-node.pem";
 inline constexpr char kLocalInvitePath[] = "/api/admin/local-invite";
 inline constexpr char kLocalHeader[] = "X-Bazarish-Local";
 
@@ -75,6 +77,7 @@ private:
     void registerApi(bazarish::http::Server& server, const Admit& admit);
     std::optional<std::string> signedAdmin(const bazarish::http::Request& request);
     std::string adminLink(const std::string& invite) const;
+    std::string keyedManageAddress() const;
     nlohmann::json inviteMade();
     std::optional<ServiceEntry> serviceOfKind(const std::string& kind) const;
     std::optional<ServiceEntry> serviceNamed(const std::string& name) const;
@@ -95,6 +98,8 @@ private:
     WebAssets assets_;
     LogWindows logWindows_;
     std::unique_ptr<bazarish::http::Server> http_;
+    std::shared_ptr<const bazarish::peer::NodeKey> manageKey_;
+    std::unique_ptr<bazarish::http::Server> manageRoutes_;
     std::unique_ptr<bazarish::http::Server> manage_;
     std::unique_ptr<server::I2pFront> front_;
     AdminInvites invites_;

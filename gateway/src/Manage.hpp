@@ -10,6 +10,7 @@
 #include <bazarish/I2p.hpp>
 #include <bazarish/LoginChallenge.hpp>
 #include <bazarish/PortalSession.hpp>
+#include <bazarish/SealedPeer.hpp>
 #include <bazarish/WebAssets.hpp>
 
 #include <nlohmann/json.hpp>
@@ -28,6 +29,7 @@ namespace bazarish::gateway {
 inline constexpr std::int64_t kAdminInviteSeconds = 10 * 60;
 inline constexpr char kManageKeysFile[] = "manage.keys";
 inline constexpr char kLocalTokenFile[] = "manage.token";
+inline constexpr char kManageNodeKeyFile[] = "manage-node.pem";
 inline constexpr char kLocalHeader[] = "X-Bazarish-Local";
 
 struct ManageHooks {
@@ -78,7 +80,8 @@ private:
     std::string signIn(const std::string& challenge, const std::string& blob, bool local, std::int64_t now);
     bool fromThisHost(const http::Request& request) const;
     void claimLocked(const std::string& fingerprint);
-    static std::string link(const std::string& address, const std::string& invite);
+    std::string link(const std::string& address, const std::string& invite) const;
+    std::string keyedManageAddress() const;
 
     const Options options_;
     const ManageHooks hooks_;
@@ -92,6 +95,8 @@ private:
     std::map<std::string, std::int64_t> invites_;
     std::string localToken_;
     std::unique_ptr<http::Server> web_;
+    std::shared_ptr<const peer::NodeKey> manageKey_;
+    std::unique_ptr<http::Server> manageRoutes_;
     std::unique_ptr<http::Server> manage_;
     std::unique_ptr<server::I2pFront> front_;
     std::unique_ptr<server::LogFeed> webLogs_;

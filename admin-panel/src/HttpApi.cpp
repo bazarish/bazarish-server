@@ -965,7 +965,8 @@ void HttpApi::registerApi(http::Server& server, const Admit& admit)
             return;
         }
         sendJson(response,
-            nlohmann::json{{"you", *you}, {"version", options_.version}, {"manageAddress", manageAddress()}});
+            nlohmann::json{{"you", *you}, {"version", options_.version},
+                {"manageAddress", keyedManageAddress()}});
     }));
 
     server.post("/api/admin/invite", api([this](const http::Request&, http::Response& response) {
@@ -1015,7 +1016,7 @@ std::optional<std::string> HttpApi::signedAdmin(const http::Request& request)
 
 std::string HttpApi::adminLink(const std::string& invite) const
 {
-    return manageLink(kServerAdminKind, manageAddress(), invite);
+    return manageLink(kServerAdminKind, manageAddress(), manageKey_->identity.fingerprint(), invite);
 }
 
 nlohmann::json HttpApi::inviteMade()
@@ -1027,12 +1028,20 @@ nlohmann::json HttpApi::inviteMade()
 
 int HttpApi::bindManage()
 {
+    manageKey_ = std::make_shared<const peer::NodeKey>(
+        peer::loadOrMakeNodeKey(std::filesystem::path(settings_->get().stateDir) / kManageNodeKeyFile));
+    http::Server::Options routes;
+    routes.listen = false;
+    routes.threads = kManageThreads;
+    manageRoutes_ = std::make_unique<http::Server>(routes);
+    manageRoutes_->start();
     http::Server::Options inner;
     inner.port = 0;
     inner.threads = kManageThreads;
     manage_ = std::make_unique<http::Server>(inner);
-    registerApi(*manage_, [this](const http::Request& request) { return signedAdmin(request); });
-    manage_->post("/api/admin/join", filled([this](const http::Request& request, http::Response& response) {
+    peer::serve(*manage_, [key = manageKey_] { return key; }, *manageRoutes_);
+    registerApi(*manageRoutes_, [this](const http::Request& request) { return signedAdmin(request); });
+    manageRoutes_->post("/api/admin/join", filled([this](const http::Request& request, http::Response& response) {
         try {
             const std::string fingerprint = auth::verifyRequest(http::collectAuthHeaders(request), nowSeconds(),
                 request.method, request.target, Bytes(request.body.begin(), request.body.end()), replay_);
@@ -1067,6 +1076,15 @@ void HttpApi::publish(i2p::Router& router, const i2p::Privacy privacy, const int
         manageAddress_ = address;
     }
     bazarish::log::info("managed at {}", address);
+}
+
+std::string HttpApi::keyedManageAddress() const
+{
+    const std::string address = manageAddress();
+    if (!manageKey_ || address.empty()) {
+        return {};
+    }
+    return peer::formatAddress(peer::Address{address, manageKey_->identity.fingerprint()});
 }
 
 std::string HttpApi::manageAddress() const
@@ -1111,6 +1129,9 @@ void HttpApi::stop()
     }
     if (manage_) {
         manage_->stop();
+    }
+    if (manageRoutes_) {
+        manageRoutes_->stop();
     }
     if (http_) {
         http_->stop();

@@ -71,6 +71,15 @@ Manage::~Manage()
     stop();
 }
 
+std::string Manage::keyedManageAddress() const
+{
+    const std::string address = manageAddress();
+    if (!manageKey_ || address.empty()) {
+        return {};
+    }
+    return peer::formatAddress(peer::Address{address, manageKey_->identity.fingerprint()});
+}
+
 std::string Manage::manageAddress() const
 {
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -91,9 +100,9 @@ void Manage::claimLocked(const std::string& fingerprint)
     log::info("this gateway is now administered by {}", fingerprint);
 }
 
-std::string Manage::link(const std::string& address, const std::string& invite)
+std::string Manage::link(const std::string& address, const std::string& invite) const
 {
-    return manageLink(kGatewayAdminKind, address, invite);
+    return manageLink(kGatewayAdminKind, address, manageKey_->identity.fingerprint(), invite);
 }
 
 nlohmann::json Manage::inviteMade(const std::int64_t now)
@@ -203,7 +212,7 @@ void Manage::routes(http::Server& server, const Face face)
         if (in) {
             state["version"] = kBuildVersion;
             state["you"] = *in;
-            state["manageAddress"] = manageAddress();
+            state["manageAddress"] = keyedManageAddress();
         }
         return http::jsonResponse(state);
     });
@@ -212,7 +221,7 @@ void Manage::routes(http::Server& server, const Face face)
         return adminOnly(request, [this](const http::Request&) {
             nlohmann::json status = hooks_.status();
             status["link"] = hooks_.clientLink();
-            status["manageAddress"] = manageAddress();
+            status["manageAddress"] = keyedManageAddress();
             return http::jsonResponse(status);
         });
     });
@@ -326,12 +335,19 @@ void Manage::routes(http::Server& server, const Face face)
 
 void Manage::start()
 {
+    manageKey_ = std::make_shared<const peer::NodeKey>(peer::loadOrMakeNodeKey(options_.stateDir / kManageNodeKeyFile));
+    http::Server::Options routesOptions;
+    routesOptions.listen = false;
+    routesOptions.threads = 1;
+    manageRoutes_ = std::make_unique<http::Server>(routesOptions);
+    manageRoutes_->start();
     http::Server::Options inner;
     inner.port = 0;
     inner.threads = 1;
     manage_ = std::make_unique<http::Server>(inner);
-    routes(*manage_, Face::eI2p);
-    manageLogs_ = std::make_unique<server::LogFeed>(*manage_, "/ui/logs", logRing_,
+    peer::serve(*manage_, [key = manageKey_] { return key; }, *manageRoutes_);
+    routes(*manageRoutes_, Face::eI2p);
+    manageLogs_ = std::make_unique<server::LogFeed>(*manageRoutes_, "/ui/logs", logRing_,
         [this](const http::Request& request) -> std::optional<http::Response> {
             if (!admitted(Face::eI2p, request)) {
                 return failure(kStatusUnauthorized, "sign in first");
@@ -394,6 +410,9 @@ void Manage::stop()
     }
     if (manage_) {
         manage_->stop();
+    }
+    if (manageRoutes_) {
+        manageRoutes_->stop();
     }
 }
 

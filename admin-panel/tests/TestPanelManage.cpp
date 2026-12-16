@@ -29,6 +29,7 @@ using namespace bazarish;
 using namespace bazarish::admin;
 
 using testutil::call;
+using testutil::sealedCall;
 using testutil::Headers;
 using testutil::signedHeaders;
 
@@ -36,6 +37,7 @@ namespace {
 
 namespace http = bazarish::http;
 
+constexpr int kNotFound = 404;
 constexpr int kOk = 200;
 constexpr int kUnauthorized = 401;
 constexpr int kForbidden = 403;
@@ -46,7 +48,7 @@ constexpr std::uint64_t kLogSeq = 7;
 http::ClientResponse signedCall(const int port, const Identity& key, const std::string& method,
     const std::string& target, const std::string& body = {})
 {
-    return call(port, method, target, signedHeaders(key, method, target, body), body);
+    return sealedCall(port, method, target, signedHeaders(key, method, target, body), body);
 }
 
 std::string secretOf(const std::string& link)
@@ -121,29 +123,33 @@ try {
     const Identity panelIdentity = Identity::generate();
     HttpApi api(settings, panelIdentity, panelKeys, options);
     const int i2p = api.bindManage();
+    CHECK(call(i2p, "GET", "/api/me").status == kNotFound);
+    const http::ClientResponse nodeCard = call(i2p, "GET", peer::kCardPath);
+    const std::string nodeKey = peer::cardFingerprint(Bytes(nodeCard.body.begin(), nodeCard.body.end()));
     const int web = api.bind(testutil::kLoopback, 0);
     CHECK(i2p > 0 && web > 0);
     const std::string token = readFileText(root / kLocalTokenFile);
 
-    const http::ClientResponse hello = call(i2p, "GET", kManageHelloPath);
+    const http::ClientResponse hello = sealedCall(i2p, "GET", kManageHelloPath);
     CHECK(hello.status == kOk);
     CHECK(parseJson(hello.body).at("kind") == kManageKindServer);
-    CHECK(call(i2p, "GET", "/api/me").status == kUnauthorized);
+    CHECK(sealedCall(i2p, "GET", "/api/me").status == kUnauthorized);
     CHECK(signedCall(i2p, stranger, "GET", "/api/me").status == kUnauthorized);
     const http::ClientResponse me = signedCall(i2p, owner, "GET", "/api/me");
     CHECK(me.status == kOk);
     CHECK(parseJson(me.body).at("you") == owner.fingerprint());
     const Headers once = signedHeaders(owner, "GET", "/api/panel", {});
-    CHECK(call(i2p, "GET", "/api/panel", once).status == kOk);
-    CHECK(call(i2p, "GET", "/api/panel", once).status == kUnauthorized);
+    CHECK(sealedCall(i2p, "GET", "/api/panel", once).status == kOk);
+    CHECK(sealedCall(i2p, "GET", "/api/panel", once).status == kUnauthorized);
 
     CHECK(call(web, "POST", kLocalInvitePath, {}, "{}").status == kForbidden);
     CHECK(call(web, "POST", kLocalInvitePath, {{kLocalHeader, "nope"}}, "{}").status == kForbidden);
-    CHECK(call(i2p, "POST", kLocalInvitePath, {{kLocalHeader, token}}, "{}").status != kOk);
+    CHECK(sealedCall(i2p, "POST", kLocalInvitePath, {{kLocalHeader, token}}, "{}").status != kOk);
     const http::ClientResponse local = call(web, "POST", kLocalInvitePath, {{kLocalHeader, token}}, "{}");
     CHECK(local.status == kOk);
     const std::string link = parseJson(local.body).at("link").get<std::string>();
     CHECK(link.find("serveradmin?v=1&dest=") != std::string::npos);
+    CHECK(link.find("&key=" + nodeKey) != std::string::npos);
 
     CHECK(signedCall(i2p, colleague, "POST", "/api/admin/join", nlohmann::json{{"invite", "00"}}.dump()).status
         == kForbidden);

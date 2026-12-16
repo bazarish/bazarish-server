@@ -12,6 +12,7 @@
 #include <bazarish/HttpResponses.hpp>
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/Links.hpp>
+#include <bazarish/ManageLink.hpp>
 #include <bazarish/Log.hpp>
 #include <bazarish/ManageHello.hpp>
 #include <bazarish/PrivateFile.hpp>
@@ -90,9 +91,9 @@ void Manage::claimLocked(const std::string& fingerprint)
     log::info("this gateway is now administered by {}", fingerprint);
 }
 
-std::string Manage::link(const std::string& address, const std::string& tail)
+std::string Manage::link(const std::string& address, const std::string& invite)
 {
-    return webLink(std::string(kGatewayAdminKind) + "d=" + address + tail);
+    return manageLink(kGatewayAdminKind, address, invite);
 }
 
 nlohmann::json Manage::inviteMade(const std::int64_t now)
@@ -105,7 +106,7 @@ nlohmann::json Manage::inviteMade(const std::int64_t now)
     const std::string secret = toHex(randomBytes(kSecretBytes));
     const std::int64_t expiresAt = now + kAdminInviteSeconds;
     invites_.emplace(secret, expiresAt);
-    const std::string made = link(address_, "&i=" + secret);
+    const std::string made = link(address_, secret);
     return {{"link", made}, {"expiresAt", expiresAt}, {"qr", qr::svg(made)}};
 }
 

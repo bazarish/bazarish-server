@@ -74,7 +74,7 @@ private:
     void registerRoutes();
     void registerApi(bazarish::http::Server& server, const Admit& admit);
     std::optional<std::string> signedAdmin(const bazarish::http::Request& request);
-    std::string adminLink(const std::string& tail) const;
+    std::string adminLink(const std::string& invite) const;
     nlohmann::json inviteMade();
     std::optional<ServiceEntry> serviceOfKind(const std::string& kind) const;
     std::optional<ServiceEntry> serviceNamed(const std::string& name) const;

@@ -78,7 +78,7 @@ private:
     std::string signIn(const std::string& challenge, const std::string& blob, bool local, std::int64_t now);
     bool fromThisHost(const http::Request& request) const;
     void claimLocked(const std::string& fingerprint);
-    static std::string link(const std::string& address, const std::string& tail);
+    static std::string link(const std::string& address, const std::string& invite);
 
     const Options options_;
     const ManageHooks hooks_;

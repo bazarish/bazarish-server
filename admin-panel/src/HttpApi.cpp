@@ -22,6 +22,7 @@
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/KeyedSeal.hpp>
 #include <bazarish/Links.hpp>
+#include <bazarish/ManageLink.hpp>
 #include <bazarish/Log.hpp>
 #include <bazarish/ManageHello.hpp>
 #include <bazarish/Percent.hpp>
@@ -1012,15 +1013,15 @@ std::optional<std::string> HttpApi::signedAdmin(const http::Request& request)
     }
 }
 
-std::string HttpApi::adminLink(const std::string& tail) const
+std::string HttpApi::adminLink(const std::string& invite) const
 {
-    return webLink(std::string(kServerAdminKind) + "d=" + manageAddress() + tail);
+    return manageLink(kServerAdminKind, manageAddress(), invite);
 }
 
 nlohmann::json HttpApi::inviteMade()
 {
     const AdminInvite invite = invites_.issue(nowSeconds());
-    const std::string made = adminLink("&i=" + invite.secret);
+    const std::string made = adminLink(invite.secret);
     return {{"link", made}, {"expiresAt", invite.expiresAt}, {"qr", qr::svg(made)}};
 }
 

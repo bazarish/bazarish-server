@@ -39,7 +39,7 @@ namespace http = bazarish::http;
 constexpr int kOk = 200;
 constexpr int kUnauthorized = 401;
 constexpr int kForbidden = 403;
-constexpr char kInviteMark[] = "&i=";
+constexpr char kInviteMark[] = "&invite=";
 constexpr char kLogInstance[] = "run-1";
 constexpr std::uint64_t kLogSeq = 7;
 
@@ -143,7 +143,7 @@ try {
     const http::ClientResponse local = call(web, "POST", kLocalInvitePath, {{kLocalHeader, token}}, "{}");
     CHECK(local.status == kOk);
     const std::string link = parseJson(local.body).at("link").get<std::string>();
-    CHECK(link.find("serveradmin?d=") != std::string::npos);
+    CHECK(link.find("serveradmin?v=1&dest=") != std::string::npos);
 
     CHECK(signedCall(i2p, colleague, "POST", "/api/admin/join", nlohmann::json{{"invite", "00"}}.dump()).status
         == kForbidden);
@@ -164,7 +164,7 @@ try {
     const http::ClientResponse device = signedCall(i2p, owner, "GET", "/api/device");
     CHECK(device.status == kOk);
     const std::string deviceLink = parseJson(device.body).at("link").get<std::string>();
-    CHECK(deviceLink.find("serveradmin?d=") != std::string::npos);
+    CHECK(deviceLink.find("serveradmin?v=1&dest=") != std::string::npos);
     CHECK(deviceLink.find(kInviteMark) == std::string::npos);
 
     const std::string asks = R"({"name": "gw.example.org", "port": 443, "tls": "selfsigned", "cover": "stub"})";

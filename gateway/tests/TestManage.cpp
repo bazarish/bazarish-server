@@ -37,7 +37,7 @@ constexpr int kBadRequest = 400;
 constexpr int kUnauthorized = 401;
 constexpr int kForbidden = 403;
 constexpr int kConflict = 409;
-constexpr char kInviteMark[] = "&i=";
+constexpr char kInviteMark[] = "&invite=";
 
 std::string secretOf(const std::string& link)
 {
@@ -120,7 +120,7 @@ try {
         == kForbidden);
 
     const std::string link = inviteLink(web, token);
-    CHECK(link.find("gatewayadmin?d=") != std::string::npos);
+    CHECK(link.find("gatewayadmin?v=1&dest=") != std::string::npos);
     const std::string secret = secretOf(link);
 
     const std::string wrong = nlohmann::json{{"invite", "00"}}.dump();
@@ -174,7 +174,7 @@ try {
     const http::ClientResponse device = call(web, "GET", "/ui/device", cookie);
     CHECK(device.status == kOk);
     const std::string deviceLink = bazarish::parseJson(device.body).at("link").get<std::string>();
-    CHECK(deviceLink.find("gatewayadmin?d=") != std::string::npos);
+    CHECK(deviceLink.find("gatewayadmin?v=1&dest=") != std::string::npos);
     CHECK(deviceLink.find(kInviteMark) == std::string::npos);
     CHECK(call(web, "GET", "/ui/device").status == kUnauthorized);
     CHECK(call(i2p, "GET", "/ui/device", signedHeaders(owner, "GET", "/ui/device", {})).status != kOk);

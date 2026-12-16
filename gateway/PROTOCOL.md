@@ -57,6 +57,17 @@ The operator does not see: the account identity keys, the profile database, the
 message content (end to end encrypted above this layer), or the master key of
 the account's serving destination.
 
+What the client asks of the alias registry and of the servers it manages goes
+sealed to keys the client holds pinned, and what it delivers carries a MAC the
+operator cannot make, so the operator can drop such traffic but neither read nor
+change it. Two things rest on the operator's honesty, because nothing in the
+protocol can stand behind them: the nodes of the bot and group catalog, which
+are anonymous by design, so an operator can answer as every node and read the
+searches; and the network database a reseed hands the router, which the
+operator could make up to watch or isolate the client, though not to answer as
+another destination, every lease set being signed by its destination's key. A
+gateway is a service its user chose to trust; a personal one is the safe case.
+
 Turning the gateway on is therefore an explicit, informed choice, and the one
 invariant the protocol keeps is narrow and exact:
 
@@ -955,7 +966,12 @@ unnecessary.
 A client that runs its torrents through a gateway keeps their files and runs no
 torrent engine. The gateway runs the engine on its router: the peers, the trackers,
 the pieces and their hashes. Whatever the engine would read from or write to a
-file it asks the client for instead, at the torrent offset.
+file it asks the client for instead, at the torrent offset. The client does not take the gateway's word that a piece holds: it checks every
+piece written to it against the torrent's own hashes, the torrent being named by
+an info hash that reached the client signed and sealed. Its readers see only the
+prefix it has checked, whatever `prefix` the states claim; a torrent the states
+call complete reads as `checking` until every piece holds, and one with a piece
+that does not hold reads as `failed` and its files never take their place.
 
 - `torrents-open` starts a torrent host on the destination of the keys it
   carries, and its `ref` is the host's identifier. `ready` lists the hosts a
@@ -1104,7 +1120,12 @@ unreachable.
 
 What server-core learns from the link is what its own destinations would have
 told it. What the gateway learns is every address server-core serves, which the
-operator of both already had.
+operator of both already had. server-core takes `from` on the gateway's word: the gateway could name
+another sender than the real one, which moves only the daily limit on contact
+requests. Both ends belong to one operator over a pinned link, so the link
+carries no proof of it. The two keys of the link are TLS keys, Ed25519, ECDSA or
+RSA, so its authentication is classical; what it carries is agreed through
+X25519MLKEM768, the default of OpenSSL 3.5 at both ends.
 
 ## What the gateway can answer
 

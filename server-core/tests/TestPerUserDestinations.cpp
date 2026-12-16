@@ -74,14 +74,9 @@ try {
     CHECK(longExpiry > shortExpiry);
 
     const Key sealingA = Key::generateSealing();
-    const Key signingA = Key::generateSigning();
     const Key sealingB = Key::generateSealing();
-    const Key signingB = Key::generateSigning();
     const auto sealingOf = [](const std::filesystem::path& path) {
         return Key::fromPrivatePem(fieldOf(path, "sealingKey")).publicDer();
-    };
-    const auto signingOf = [](const std::filesystem::path& path) {
-        return Key::fromPrivatePem(fieldOf(path, "signingKey")).publicDer();
     };
 
     {
@@ -95,26 +90,21 @@ try {
             return false;
         };
         const std::string sealingPem = sealingA.privatePem();
-        const std::string signingPem = signingA.privatePem();
         CHECK(refused([&] {
-            guard.provision(alice, transientA, shortExpiry + 1, sealingPem, signingPem);
+            guard.provision(alice, transientA, shortExpiry + 1, sealingPem);
         }));
         CHECK(refused([&] {
-            guard.provision(alice, toBase64(master.blob()), shortExpiry, sealingPem, signingPem);
+            guard.provision(alice, toBase64(master.blob()), shortExpiry, sealingPem);
         }));
         CHECK(refused([&] {
-            guard.provision(alice, todayOnly, longExpiry, sealingPem, signingPem);
+            guard.provision(alice, todayOnly, longExpiry, sealingPem);
         }));
-        CHECK(refused([&] { guard.provision(alice, transientA, shortExpiry, "", ""); }));
+        CHECK(refused([&] { guard.provision(alice, transientA, shortExpiry, ""); }));
         CHECK(refused([&] {
-            guard.provision(alice, transientA, shortExpiry, signingPem, signingPem);
-        }));
-        CHECK(refused([&] {
-            guard.provision(alice, transientA, shortExpiry, sealingPem, sealingPem);
+            guard.provision(alice, transientA, shortExpiry, Key::generateSigning().privatePem());
         }));
         CHECK(refused([&] {
-            guard.provision(alice, transientA, shortExpiry, sealingA.kem().privatePem(),
-                signingPem);
+            guard.provision(alice, transientA, shortExpiry, sealingA.kem().privatePem());
         }));
         CHECK(!std::filesystem::exists(aliceFile));
     }
@@ -123,19 +113,17 @@ try {
         PerUserDestinations dests(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
 
         const PerUserDestinations::Assignment served = dests.provision(
-            alice, transientA, shortExpiry, sealingA.privatePem(), signingA.privatePem());
+            alice, transientA, shortExpiry, sealingA.privatePem());
         CHECK(served.dest == addressA);
         CHECK(served.sealingKey->publicDer() == sealingA.publicDer());
         CHECK(readFile(aliceFile).find(transientA) != std::string::npos);
         CHECK(sealingOf(aliceFile) == sealingA.publicDer());
-        CHECK(signingOf(aliceFile) == signingA.publicDer());
         CHECK(dests.size() == 1);
         CHECK(dests.assignmentFor(alice, shortExpiry - 1).state == "building");
         CHECK(dests.assignmentFor(alice, shortExpiry + 1).state == "expired");
         CHECK(dests.assignmentFor("nobody", shortExpiry - 1).state == "none");
 
-        CHECK(dests.provision(alice, transientB, longExpiry, sealingA.privatePem(),
-                       signingA.privatePem())
+        CHECK(dests.provision(alice, transientB, longExpiry, sealingA.privatePem())
                   .dest
             == addressA);
         CHECK(dests.size() == 1);
@@ -143,13 +131,12 @@ try {
         CHECK(dests.assignmentFor(alice, shortExpiry - 1).sealingKey->publicDer()
             == sealingA.publicDer());
 
-        dests.provision(alice, transientB, longExpiry, sealingB.privatePem(), signingB.privatePem());
+        dests.provision(alice, transientB, longExpiry, sealingB.privatePem());
         CHECK(dests.assignmentFor(alice, shortExpiry - 1).sealingKey->publicDer()
             == sealingB.publicDer());
-        CHECK(signingOf(aliceFile) == signingB.publicDer());
 
         dests.provision(
-            alice, movedAway, movedAwayExpiry, sealingA.privatePem(), signingA.privatePem());
+            alice, movedAway, movedAwayExpiry, sealingA.privatePem());
         CHECK(dests.size() == 1);
         CHECK(dests.assignmentFor(alice, shortExpiry - 1).dest
             == bazarish::i2p::routingHost(otherMaster.publicBase64()));
@@ -158,7 +145,7 @@ try {
         CHECK(!std::filesystem::exists(aliceFile));
         CHECK(dests.size() == 0);
         CHECK(dests.assignmentFor(alice, shortExpiry - 1).sealingKey == nullptr);
-        dests.provision(alice, transientA, shortExpiry, sealingA.privatePem(), signingA.privatePem());
+        dests.provision(alice, transientA, shortExpiry, sealingA.privatePem());
         CHECK(dests.assignmentFor(alice, shortExpiry - 1).sealingKey->publicDer()
             == sealingA.publicDer());
         dests.forget(alice);
@@ -167,8 +154,8 @@ try {
     const std::string bob = toBase32(Bytes(32, 0x02));
     {
         PerUserDestinations writer(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
-        writer.provision(alice, transientB, longExpiry, sealingA.privatePem(), signingA.privatePem());
-        writer.provision(bob, transientA, shortExpiry, sealingB.privatePem(), signingB.privatePem());
+        writer.provision(alice, transientB, longExpiry, sealingA.privatePem());
+        writer.provision(bob, transientA, shortExpiry, sealingB.privatePem());
     }
     {
         PerUserDestinations reloaded(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
@@ -182,7 +169,7 @@ try {
 
     {
         PerUserDestinations dests(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
-        dests.provision(alice, transientA, shortExpiry, sealingA.privatePem(), signingA.privatePem());
+        dests.provision(alice, transientA, shortExpiry, sealingA.privatePem());
         CHECK(dests.size() == 1);
         const std::int64_t goesDownAt = shortExpiry - bazarish::i2p::kDelegationLapseLeadSeconds;
         constexpr std::int64_t kAhead = 30;

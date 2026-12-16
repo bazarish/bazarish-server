@@ -34,7 +34,6 @@ enum class PushOutcome {
 
 struct AddressKeys {
     std::string sealingPem;
-    std::string signingPem;
 };
 
 class OperatorPush {

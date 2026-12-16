@@ -124,18 +124,15 @@ try {
     std::string provisionedTransient;
     std::int64_t provisionedExpires = 0;
     std::string provisionedSealing;
-    std::string provisionedSigning;
     std::string forgottenUser;
     httpOptions.provisionI2pDest = [&](const std::string& user, const std::string& transientB64,
                                        const std::int64_t expiresUnix,
-                                       const std::string& sealingKeyPem,
-                                       const std::string& signingKeyPem)
+                                       const std::string& sealingKeyPem)
         -> bazarish::server::DestinationAssignment {
         provisionedUser = user;
         provisionedTransient = transientB64;
         provisionedExpires = expiresUnix;
         provisionedSealing = sealingKeyPem;
-        provisionedSigning = signingKeyPem;
         return {serverDest, "building"};
     };
     httpOptions.forgetI2pDest = [&](const std::string& user) { forgottenUser = user; };
@@ -679,8 +676,7 @@ try {
         CHECK(withoutKeys.status == 400);
         CHECK(provisionedUser.empty());
         const std::string body = nlohmann::json{{"user", "alicefp"}, {"transient", "tb64"},
-            {"expiresUnix", 1780001234}, {"sealingKey", "sealing-pem"},
-            {"signingKey", "signing-pem"}}
+            {"expiresUnix", 1780001234}, {"sealingKey", "sealing-pem"}}
                                      .dump();
         const http::ClientResponse noAuth
             = call(opsPort, "PUT", "/v1/messaging/i2p-dest", {}, body);
@@ -695,7 +691,6 @@ try {
         CHECK(provisionedTransient == "tb64");
         CHECK(provisionedExpires == 1780001234);
         CHECK(provisionedSealing == "sealing-pem");
-        CHECK(provisionedSigning == "signing-pem");
         CHECK(nlohmann::json::parse(ok.body).at("dest").get<std::string>() == serverDest);
         const std::string offlineBody = nlohmann::json{{"user", "alicefp"}}.dump();
         const http::ClientResponse offline = call(opsPort, "PUT", "/v1/messaging/i2p-dest",

@@ -48,7 +48,7 @@ struct HttpApiOptions {
     std::string version;
     std::function<DestinationAssignment(const std::string& user,
         const std::string& transientB64, std::int64_t expiresUnix,
-        const std::string& sealingKeyPem, const std::string& signingKeyPem)>
+        const std::string& sealingKeyPem)>
         provisionI2pDest;
     std::function<void(const std::string& user)> forgetI2pDest;
     std::function<void(const std::string& user)> forgetCard;

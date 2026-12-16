@@ -46,8 +46,7 @@ public:
     };
 
     Assignment provision(const std::string& userFp, const std::string& transientB64,
-        std::int64_t expiresUnix, const std::string& sealingKeyPem,
-        const std::string& signingKeyPem);
+        std::int64_t expiresUnix, const std::string& sealingKeyPem);
 
     void forget(const std::string& userFp);
 
@@ -64,7 +63,6 @@ public:
     struct DirectTarget {
         std::string owner;
         std::shared_ptr<Key> sealing;
-        std::shared_ptr<Key> signing;
     };
     std::optional<DirectTarget> directTargetFor(const std::string& to) const;
 
@@ -97,7 +95,6 @@ private:
         std::string transientB64;
         std::int64_t expiresUnix = 0;
         std::shared_ptr<Key> sealingKey;
-        std::shared_ptr<Key> signingKey;
         std::string dest;
         std::shared_ptr<bazarish::i2p::Endpoint> endpoint;
         std::atomic<bool> wasReady{false};
@@ -105,8 +102,7 @@ private:
     };
 
     void bringUp(const std::string& userFp, const std::string& transientB64,
-        std::int64_t expiresUnix, const std::string& sealingKeyPem,
-        const std::string& signingKeyPem);
+        std::int64_t expiresUnix, const std::string& sealingKeyPem);
     void teardownLocked(const std::string& userFp);
     void reapRetired();
     static Assignment assignedLocked(const Destination& destination, std::int64_t now);

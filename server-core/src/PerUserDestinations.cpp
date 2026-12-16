@@ -66,13 +66,10 @@ Key accountKey(const std::string& pem, const char* const what)
     }
 }
 
-void requireServingKeys(const Key& sealing, const Key& signing)
+void requireServingKey(const Key& sealing)
 {
     if (!sealing.hasPrivate() || !hybrid::isSealingKey(sealing)) {
         throw std::invalid_argument("a serving key is a hybrid sealing key with its private half");
-    }
-    if (!signing.hasPrivate() || !signing.isA(kClassicalSigningAlgorithm)) {
-        throw std::invalid_argument("a destination signs with a private Ed25519 key");
     }
 }
 
@@ -212,14 +209,12 @@ std::filesystem::path PerUserDestinations::pathFor(const std::string& userFp) co
 }
 
 void PerUserDestinations::bringUp(const std::string& userFp, const std::string& transientB64,
-    const std::int64_t expiresUnix, const std::string& sealingKeyPem,
-    const std::string& signingKeyPem)
+    const std::int64_t expiresUnix, const std::string& sealingKeyPem)
 {
     const auto dest = std::make_shared<Destination>();
     dest->transientB64 = transientB64;
     dest->expiresUnix = expiresUnix;
     dest->sealingKey = std::make_shared<Key>(Key::fromPrivatePem(sealingKeyPem));
-    dest->signingKey = std::make_shared<Key>(Key::fromPrivatePem(signingKeyPem));
     dest->dest = addressOfTransient(transientB64);
     sweepDue_.notify_all();
     if (router_.has_value()) {
@@ -304,27 +299,24 @@ void PerUserDestinations::teardownLocked(const std::string& userFp)
 
 PerUserDestinations::Assignment PerUserDestinations::provision(const std::string& userFp,
     const std::string& transientB64, const std::int64_t expiresUnix,
-    const std::string& sealingKeyPem, const std::string& signingKeyPem)
+    const std::string& sealingKeyPem)
 {
     requireUsableDelegation(transientB64, expiresUnix, nowSeconds());
     const Key sealing = accountKey(sealingKeyPem, "the serving key");
-    const Key signing = accountKey(signingKeyPem, "the signing key");
-    requireServingKeys(sealing, signing);
+    requireServingKey(sealing);
     reapRetired();
     Assignment served;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto existing = dests_.find(userFp);
         if (existing != dests_.end() && existing->second->transientB64 == transientB64
-            && existing->second->sealingKey->publicDer() == sealing.publicDer()
-            && existing->second->signingKey->publicDer() == signing.publicDer()) {
+            && existing->second->sealingKey->publicDer() == sealing.publicDer()) {
             return assignedLocked(*existing->second, nowSeconds());
         }
         std::error_code ec;
         std::filesystem::create_directories(destsDir(), ec);
         const nlohmann::json record = {{"transient", transientB64},
-            {"expiresUnix", expiresUnix}, {"sealingKey", sealingKeyPem},
-            {"signingKey", signingKeyPem}};
+            {"expiresUnix", expiresUnix}, {"sealingKey", sealingKeyPem}};
         try {
             writePrivateFile(pathFor(userFp), record.dump());
         } catch (const std::exception& error) {
@@ -332,7 +324,7 @@ PerUserDestinations::Assignment PerUserDestinations::provision(const std::string
                 + bazarish::log::redact(userFp) + ": " + error.what());
         }
         teardownLocked(userFp);
-        bringUp(userFp, transientB64, expiresUnix, sealingKeyPem, signingKeyPem);
+        bringUp(userFp, transientB64, expiresUnix, sealingKeyPem);
         served = assignedLocked(*dests_.at(userFp), nowSeconds());
     }
     reapRetired();
@@ -445,8 +437,7 @@ void PerUserDestinations::reloadLocked(const std::int64_t now)
             const std::string transientB64 = record.at("transient").get<std::string>();
             requireUsableDelegation(transientB64, expiresUnix, now);
             bringUp(entry.path().filename().string(), transientB64, expiresUnix,
-                record.at("sealingKey").get<std::string>(),
-                record.at("signingKey").get<std::string>());
+                record.at("sealingKey").get<std::string>());
         } catch (const std::exception& error) {
             bazarish::log::warn("destination record {} skipped at start: {}",
                 bazarish::log::redact(entry.path().filename().string()), error.what());
@@ -494,7 +485,7 @@ std::optional<PerUserDestinations::DirectTarget> PerUserDestinations::directTarg
     const std::lock_guard<std::mutex> lock(mutex_);
     for (const auto& [userFp, destination] : dests_) {
         if (destination->dest == to) {
-            return DirectTarget{userFp, destination->sealingKey, destination->signingKey};
+            return DirectTarget{userFp, destination->sealingKey};
         }
     }
     return std::nullopt;

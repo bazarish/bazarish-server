@@ -173,7 +173,6 @@ std::optional<ServedDestination> OperatorPush::publish(const std::string& user,
         body["transient"] = transientB64;
         body["expiresUnix"] = expiresUnix;
         body["sealingKey"] = keys.sealingPem;
-        body["signingKey"] = keys.signingPem;
     }
     const std::optional<std::string> answer = putBody(routes::kMessagingI2pDest, body.dump());
     if (!answer.has_value()) {

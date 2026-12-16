@@ -456,13 +456,12 @@ void HttpApi::setupOpsRoutes()
                 return jsonResponse({{"dest", ""}});
             }
             const std::string sealingKey = body.value("sealingKey", std::string());
-            const std::string signingKey = body.value("signingKey", std::string());
-            if (sealingKey.empty() || signingKey.empty()) {
+            if (sealingKey.empty()) {
                 return errorResponse(400, ErrorCode::eRequestFailed,
-                    "a delegation comes with the serving and signing keys of its address");
+                    "a delegation comes with the serving key of its address");
             }
             const DestinationAssignment served = options_.provisionI2pDest(user, transient,
-                body.at("expiresUnix").get<std::int64_t>(), sealingKey, signingKey);
+                body.at("expiresUnix").get<std::int64_t>(), sealingKey);
             return jsonResponse({{"dest", served.dest}});
         }));
 

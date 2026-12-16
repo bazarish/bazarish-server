@@ -105,8 +105,7 @@ try {
     const bazarish::i2p::Keys delegation
         = bazarish::i2p::Keys::generate().issueTransient(kDelegationDays);
     const std::string transientBody = nlohmann::json{{"transient", toBase64(delegation.blob())},
-        {"expiresUnix", delegation.transientExpires()}, {"sealingKey", "sealing-pem"},
-        {"signingKey", "signing-pem"}}
+        {"expiresUnix", delegation.transientExpires()}, {"sealingKey", "sealing-pem"}}
                                           .dump();
 
     {

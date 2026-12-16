@@ -280,8 +280,7 @@ try {
         CHECK(operatorCall(opsPort, panel, "POST", "/v1/account/approve", approve).status == 200);
         const i2p::Keys delegation = i2p::Keys::generate().issueTransient(kDelegationDays);
         const std::string delegate = nlohmann::json{{"transient", toBase64(delegation.blob())},
-            {"expiresUnix", delegation.transientExpires()}, {"sealingKey", "sealing-pem"},
-            {"signingKey", "signing-pem"}}
+            {"expiresUnix", delegation.transientExpires()}, {"sealingKey", "sealing-pem"}}
                                          .dump();
         CHECK(call(port, "POST", "/v1/account/i2p-dest",
                   deviceHeaders(alice.device, "POST", "/v1/account/i2p-dest", delegate), delegate)

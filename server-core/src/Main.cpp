@@ -211,11 +211,10 @@ int main(const int argc, const char** argv)
         httpOptions.provisionI2pDest = [&perUserDests](const std::string& user,
                                            const std::string& transientB64,
                                            const std::int64_t expiresUnix,
-                                           const std::string& sealingKeyPem,
-                                           const std::string& signingKeyPem)
+                                           const std::string& sealingKeyPem)
             -> bazarish::server::DestinationAssignment {
-            const bazarish::server::PerUserDestinations::Assignment served = perUserDests->provision(
-                user, transientB64, expiresUnix, sealingKeyPem, signingKeyPem);
+            const bazarish::server::PerUserDestinations::Assignment served
+                = perUserDests->provision(user, transientB64, expiresUnix, sealingKeyPem);
             return {served.dest, served.state, served.transientExpires};
         };
         httpOptions.forgetI2pDest = [&perUserDests, &nodeCards](const std::string& user) {

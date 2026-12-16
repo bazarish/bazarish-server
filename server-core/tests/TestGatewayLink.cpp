@@ -149,7 +149,7 @@ try {
     const i2p::Keys bobKeys = i2p::Keys::generate().issueTransient(kDelegationDays);
     const auto provisioned = [&dests](const std::string& user, const i2p::Keys& keys) {
         return dests.provision(user, toBase64(keys.blob()), keys.transientExpires(),
-            Key::generateSealing().privatePem(), Key::generateSigning().privatePem());
+            Key::generateSealing().privatePem());
     };
     const PerUserDestinations::Assignment aliceServed = provisioned(alice, aliceKeys);
 

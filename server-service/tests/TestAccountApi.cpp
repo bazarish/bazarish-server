@@ -44,7 +44,6 @@ using testutil::signedHeaders;
 
 constexpr const char* kServedDest = "servedaddressb33";
 constexpr const char* kSealingPem = "sealing-pem";
-constexpr const char* kSigningPem = "signing-pem";
 constexpr int kDelegationDays = 7;
 constexpr int kPollMs = 1;
 constexpr std::size_t kSessionSecretBytes = 32;
@@ -315,7 +314,7 @@ try {
         const std::string keyless
             = nlohmann::json{{"transient", transient}, {"expiresUnix", expires}}.dump();
         const std::string body = nlohmann::json{{"transient", transient}, {"expiresUnix", expires},
-            {"sealingKey", kSealingPem}, {"signingKey", kSigningPem}}
+            {"sealingKey", kSealingPem}}
                                      .dump();
         const http::ClientResponse stranger = call(port, "POST", "/v1/account/i2p-dest",
             deviceSigned(mallory.device, "POST", "/v1/account/i2p-dest", body), body);
@@ -333,7 +332,7 @@ try {
             const Bytes todayOnly(full.begin(),
                 full.end() - static_cast<std::ptrdiff_t>(perDay * (kDelegationDays - 1)));
             const std::string forged = nlohmann::json{{"transient", toBase64(todayOnly)},
-                {"expiresUnix", expires}, {"sealingKey", kSealingPem}, {"signingKey", kSigningPem}}
+                {"expiresUnix", expires}, {"sealingKey", kSealingPem}}
                                            .dump();
             CHECK(call(port, "POST", "/v1/account/i2p-dest",
                       deviceSigned(alice.device, "POST", "/v1/account/i2p-dest", forged), forged)
@@ -341,7 +340,7 @@ try {
                 == 400);
             const std::string misdated
                 = nlohmann::json{{"transient", transient}, {"expiresUnix", expires + 1},
-                    {"sealingKey", kSealingPem}, {"signingKey", kSigningPem}}
+                    {"sealingKey", kSealingPem}}
                       .dump();
             CHECK(call(port, "POST", "/v1/account/i2p-dest",
                       deviceSigned(alice.device, "POST", "/v1/account/i2p-dest", misdated), misdated)
@@ -359,7 +358,6 @@ try {
         CHECK(pubTransient == transient);
         CHECK(pubExpires == expires);
         CHECK(pubKeys.sealingPem == kSealingPem);
-        CHECK(pubKeys.signingPem == kSigningPem);
         const std::int64_t delegatedAt = store.getAccount(alice.fingerprint())->delegatedAt;
         CHECK(delegatedAt >= now);
         CHECK(nlohmann::json::parse(ok.body).at("dest").get<std::string>() == kServedDest);
@@ -398,8 +396,7 @@ try {
         const bazarish::i2p::Keys elsewhere
             = bazarish::i2p::Keys::generate().issueTransient(kDelegationDays);
         const std::string moving = nlohmann::json{{"transient", toBase64(elsewhere.blob())},
-            {"expiresUnix", elsewhere.transientExpires()}, {"sealingKey", kSealingPem},
-            {"signingKey", kSigningPem}}
+            {"expiresUnix", elsewhere.transientExpires()}, {"sealingKey", kSealingPem}}
                                        .dump();
         const int callsBefore = pubCalls;
         const http::ClientResponse newAddress = call(port, "POST", "/v1/account/i2p-dest",
@@ -541,8 +538,7 @@ try {
         const bazarish::i2p::Keys delegation
             = bazarish::i2p::Keys::generate().issueTransient(kDelegationDays);
         const std::string delegated = nlohmann::json{{"transient", toBase64(delegation.blob())},
-            {"expiresUnix", delegation.transientExpires()}, {"sealingKey", kSealingPem},
-            {"signingKey", kSigningPem}}
+            {"expiresUnix", delegation.transientExpires()}, {"sealingKey", kSealingPem}}
                                           .dump();
         std::promise<void> revoking;
         std::promise<void> goOn;

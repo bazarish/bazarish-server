@@ -984,11 +984,10 @@ void AccountApi::setupRoutes()
                     return;
                 }
             }
-            const AddressKeys keys{body.value("sealingKey", std::string()),
-                body.value("signingKey", std::string())};
-            if (!transient.empty() && (keys.sealingPem.empty() || keys.signingPem.empty())) {
+            const AddressKeys keys{body.value("sealingKey", std::string())};
+            if (!transient.empty() && keys.sealingPem.empty()) {
                 respondError(response, 400, ErrorCode::eRequestFailed,
-                    "a delegation comes with the serving and signing keys of its address");
+                    "a delegation comes with the serving key of its address");
                 return;
             }
             if (options_.pushes->deliver(user).forget) {

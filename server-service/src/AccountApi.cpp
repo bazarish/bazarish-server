@@ -742,7 +742,7 @@ void AccountApi::setupRoutes()
                     "no sign-in waits for this challenge");
                 return;
             }
-            respondJson(response, {{"ok", true}});
+            respondJson(response, nlohmann::json::parse(loginReceipt(held->key, request.body)));
         }));
 
     http_->get(std::string(loginrelay::kChallengePrefix) + "{hex}",

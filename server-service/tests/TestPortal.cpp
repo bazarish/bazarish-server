@@ -121,7 +121,11 @@ void testLoginCallback()
         CHECK(deliver(challenge, "not a blob") == 403);
         CHECK(deliver(challenge, signLoginBlob(signer, now(), panel.issue(now()))) == 403);
         CHECK(options.logins->claim(nonce, "token", now()).state == LoginMailbox::State::eWaiting);
-        CHECK(deliver(challenge, signLoginBlob(signer, now(), challenge)) == 200);
+        const std::string answer = sealLoginAnswer(key, {challenge, signLoginBlob(signer, now(), challenge)});
+        const http::ClientResponse accepted = call(port, "POST", loginrelay::kCallbackPath, {}, answer);
+        CHECK(accepted.status == 200);
+        CHECK(loginReceiptHolds(key, loginAnswerNonce(answer), accepted.body));
+        CHECK(!loginReceiptHolds(newLinkKey(), loginAnswerNonce(answer), accepted.body));
         CHECK(deliver(challenge, signLoginBlob(signer, now(), challenge)) == 404);
         const LoginMailbox::Claim claim = options.logins->claim(nonce, "token", now());
         CHECK(claim.state == LoginMailbox::State::eSigned);

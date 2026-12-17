@@ -200,6 +200,9 @@ std::optional<bazarish::http::Response> HttpApi::admitted(
     if (revocation->revokes(caller.device)) {
         return errorResponse(403, ErrorCode::eDeviceRevoked, "this device was revoked");
     }
+    if (caller.role == DeviceRole::ePrimary && options_.primaryArrived) {
+        options_.primaryArrived(caller.user);
+    }
     return std::nullopt;
 }
 

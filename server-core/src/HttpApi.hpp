@@ -56,6 +56,7 @@ struct HttpApiOptions {
     std::function<std::optional<Revocation>(const std::string& user)> accountRevocation;
     std::function<std::optional<Bytes>(const std::string& user)> accountCard;
     AssignDestinationFn assignDestination;
+    std::function<void(const std::string& user)> primaryArrived;
 
     std::function<std::vector<Bytes>(std::size_t count)> reseedSample;
     std::function<std::uint64_t()> diskUsage;

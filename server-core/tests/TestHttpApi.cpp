@@ -175,6 +175,17 @@ try {
     httpOptions.identity
         = std::make_shared<const Identity>(Identity::fromPrivatePem(serverIdentity.privatePem()));
 
+    std::mutex arrivalsMutex;
+    std::vector<std::string> primaryArrivals;
+    httpOptions.primaryArrived = [&](const std::string& user) {
+        const std::lock_guard<std::mutex> lock(arrivalsMutex);
+        primaryArrivals.push_back(user);
+    };
+    const auto arrivals = [&]() {
+        const std::lock_guard<std::mutex> lock(arrivalsMutex);
+        return primaryArrivals;
+    };
+
     EventGate eventGate;
     HttpApi api(storage, eventGate, httpOptions);
 
@@ -405,6 +416,21 @@ try {
         CHECK(bazarish::parseCbor(std::string_view(again.body)).at("items").empty());
         storage.ackBlob(alice.fingerprint(), "seen-here", alicePhone.id());
         storage.unregisterClient(alice.fingerprint(), alicePhone.id());
+    }
+
+    {
+        const std::size_t before = arrivals().size();
+        CHECK(call(port, "GET", "/v1/messaging/devices",
+                  makeHeaders(alicePhone, "GET", "/v1/messaging/devices", ""))
+                  .status
+            == 403);
+        CHECK(arrivals().size() == before);
+        CHECK(call(port, "GET", "/v1/messaging/devices",
+                  makeHeaders(aliceDev, "GET", "/v1/messaging/devices", ""))
+                  .status
+            == 200);
+        CHECK(arrivals().size() == before + 1);
+        CHECK(arrivals().back() == alice.fingerprint());
     }
 
     {

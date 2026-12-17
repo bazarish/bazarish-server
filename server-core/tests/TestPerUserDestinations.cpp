@@ -25,6 +25,8 @@ namespace {
 
 constexpr int kShortTermDays = 1;
 constexpr int kLongTermDays = 2;
+constexpr int kOutlivesLongStopDays = 10;
+constexpr std::int64_t kLongStopDays = 7;
 
 std::string readFile(const std::filesystem::path& path)
 {
@@ -180,6 +182,45 @@ try {
         CHECK(dests.sweepExpired(goesDownAt) == 1);
         CHECK(dests.size() == 0);
         CHECK(!std::filesystem::exists(aliceFile));
+    }
+
+    {
+        const bazarish::i2p::Keys lasting = master.issueTransient(kOutlivesLongStopDays);
+        const std::string transientLasting = toBase64(lasting.blob());
+        const std::int64_t startedAt = today;
+        {
+            PerUserDestinations writer(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
+            writer.provision(alice, transientLasting, lasting.transientExpires(), sealingA.privatePem());
+            writer.provision(bob, transientLasting, lasting.transientExpires(), sealingB.privatePem());
+        }
+        {
+            PerUserDestinations shortStop(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
+            shortStop.reloadPersisted(startedAt);
+            CHECK(shortStop.size() == 2);
+            CHECK(shortStop.dormantCount() == 0);
+        }
+        const std::int64_t backAt = startedAt + kLongStopDays * kSecondsPerDay + 1;
+        {
+            PerUserDestinations longStop(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
+            longStop.reloadPersisted(backAt);
+            CHECK(longStop.size() == 0);
+            CHECK(longStop.dormantCount() == 2);
+            CHECK(longStop.assignmentFor(alice, backAt).state == "none");
+            longStop.primaryArrived(alice, backAt);
+            CHECK(longStop.size() == 1);
+            CHECK(longStop.assignmentFor(alice, backAt).sealingKey->publicDer() == sealingA.publicDer());
+            longStop.forget(bob);
+            CHECK(longStop.dormantCount() == 0);
+            longStop.primaryArrived(bob, backAt);
+            CHECK(longStop.size() == 1);
+        }
+        {
+            PerUserDestinations nextDay(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
+            nextDay.reloadPersisted(backAt + kSecondsPerDay);
+            CHECK(nextDay.size() == 1);
+            CHECK(nextDay.dormantCount() == 0);
+            nextDay.forget(alice);
+        }
     }
 
     std::printf("TestPerUserDestinations OK\n");

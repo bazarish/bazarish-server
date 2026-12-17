@@ -51,6 +51,8 @@ public:
     void forget(const std::string& userFp);
 
     void reloadPersisted(std::int64_t now);
+    void primaryArrived(const std::string& userFp, std::int64_t now);
+    std::size_t dormantCount() const;
 
     std::size_t sweepExpired(std::int64_t now);
     std::chrono::seconds nextSweepIn(std::int64_t now) const;
@@ -108,7 +110,9 @@ private:
     static Assignment assignedLocked(const Destination& destination, std::int64_t now);
     void announceServed() const;
     void tellUser(const std::string& userFp) const;
-    void reloadLocked(std::int64_t now);
+    void reloadLocked(std::int64_t now, bool dormant);
+    bool offLongerThanAllowed(std::int64_t now) const;
+    void stampAlive(std::int64_t now) const;
     void serveLoop(Destination& destination, const std::string& userFp);
     void startWatchdog();
     void watchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream);
@@ -128,6 +132,12 @@ private:
     std::function<void(const std::string& user)> userChanged_;
     mutable std::mutex mutex_;
     std::map<std::string, std::shared_ptr<Destination>> dests_;
+    struct Dormant {
+        std::string transientB64;
+        std::int64_t expiresUnix = 0;
+        std::string sealingKeyPem;
+    };
+    std::map<std::string, Dormant> dormant_;
     std::thread sweeper_;
     std::condition_variable sweepDue_;
     std::thread watchdog_;

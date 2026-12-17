@@ -33,6 +33,9 @@ constexpr int kAcceptTimeoutSeconds = 2;
 constexpr std::size_t kServeWorkers = 3;
 constexpr int kWatchdogTickSeconds = 2;
 constexpr std::chrono::minutes kExpirySweepInterval{10};
+constexpr char kAliveStampFile[] = "alive";
+// As long as a client keeps telling a server it left to withdraw its address.
+constexpr std::chrono::days kLongOffline{7};
 
 nlohmann::json readRecord(const std::filesystem::path& path)
 {
@@ -309,6 +312,7 @@ PerUserDestinations::Assignment PerUserDestinations::provision(const std::string
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto existing = dests_.find(userFp);
+        dormant_.erase(userFp);
         if (existing != dests_.end() && existing->second->transientB64 == transientB64
             && existing->second->sealingKey->publicDer() == sealing.publicDer()) {
             return assignedLocked(*existing->second, nowSeconds());
@@ -383,6 +387,7 @@ void PerUserDestinations::startSweeper()
                 }
             }
             reapRetired();
+            stampAlive(nowSeconds());
             try {
                 sweepExpired(nowSeconds());
             } catch (const std::exception& error) {
@@ -397,6 +402,7 @@ void PerUserDestinations::forget(const std::string& userFp)
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         removeRecord(pathFor(userFp), userFp);
+        dormant_.erase(userFp);
         teardownLocked(userFp);
     }
     reapRetired();
@@ -406,12 +412,38 @@ void PerUserDestinations::forget(const std::string& userFp)
 
 void PerUserDestinations::reloadPersisted(const std::int64_t now)
 {
+    const bool dormant = offLongerThanAllowed(now);
+    stampAlive(now);
     startSweeper();
-    reloadLocked(now);
+    reloadLocked(now, dormant);
     announceServed();
 }
 
-void PerUserDestinations::reloadLocked(const std::int64_t now)
+bool PerUserDestinations::offLongerThanAllowed(const std::int64_t now) const
+{
+    const std::filesystem::path stamp = stateDir_ / kAliveStampFile;
+    std::error_code ec;
+    if (!std::filesystem::exists(stamp, ec)) {
+        return false;
+    }
+    std::ifstream in(stamp);
+    std::int64_t lastAlive = 0;
+    if (!(in >> lastAlive)) {
+        throw std::runtime_error("the server's alive stamp " + stamp.string() + " is unreadable");
+    }
+    return now - lastAlive > std::chrono::seconds(kLongOffline).count();
+}
+
+void PerUserDestinations::stampAlive(const std::int64_t now) const
+{
+    try {
+        writePrivateFile(stateDir_ / kAliveStampFile, std::to_string(now));
+    } catch (const std::exception& error) {
+        bazarish::log::warn("the server's alive stamp was not written: {}", error.what());
+    }
+}
+
+void PerUserDestinations::reloadLocked(const std::int64_t now, const bool dormant)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     std::error_code ec;
@@ -436,13 +468,50 @@ void PerUserDestinations::reloadLocked(const std::int64_t now)
             }
             const std::string transientB64 = record.at("transient").get<std::string>();
             requireUsableDelegation(transientB64, expiresUnix, now);
-            bringUp(entry.path().filename().string(), transientB64, expiresUnix,
-                record.at("sealingKey").get<std::string>());
+            const std::string userFp = entry.path().filename().string();
+            const std::string sealingKeyPem = record.at("sealingKey").get<std::string>();
+            if (dormant) {
+                dormant_[userFp] = {transientB64, expiresUnix, sealingKeyPem};
+            } else {
+                bringUp(userFp, transientB64, expiresUnix, sealingKeyPem);
+            }
         } catch (const std::exception& error) {
             bazarish::log::warn("destination record {} skipped at start: {}",
                 bazarish::log::redact(entry.path().filename().string()), error.what());
         }
     }
+    if (!dormant_.empty()) {
+        bazarish::log::info("the server was off for over {} days: {} addresses wait for a primary"
+                            " device of their account",
+            kLongOffline.count(), dormant_.size());
+    }
+}
+
+void PerUserDestinations::primaryArrived(const std::string& userFp, const std::int64_t now)
+{
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = dormant_.find(userFp);
+        if (found == dormant_.end()) {
+            return;
+        }
+        const Dormant held = found->second;
+        dormant_.erase(found);
+        if (bazarish::i2p::delegationLapsed(held.expiresUnix, now)) {
+            return;
+        }
+        bringUp(userFp, held.transientB64, held.expiresUnix, held.sealingKeyPem);
+    }
+    bazarish::log::info("a primary device came back: the address of {} is served again",
+        bazarish::log::redact(userFp));
+    announceServed();
+    tellUser(userFp);
+}
+
+std::size_t PerUserDestinations::dormantCount() const
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return dormant_.size();
 }
 
 void PerUserDestinations::announceServed() const

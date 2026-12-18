@@ -18,6 +18,8 @@
   // Its destination key, minted at the first start: the facade's address.
   "state": "/var/lib/bazarish/facade",
   // "logLevel": libi2pd's lines in this log - none, error, warn, info or debug.
+  // "sam": a router outside the process, on loopback only; "logLevel" is then refused.
+  // "sam": {"host": "127.0.0.1", "port": 7656},
   "i2p": {"privacy": "minimal", "tunnelQuantity": 16, "logLevel": "none"},
   "logLevel": "info"
 }

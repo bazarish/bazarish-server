@@ -22,6 +22,8 @@ public:
         int localPort = 0;
         bazarish::i2p::Privacy privacy = bazarish::i2p::Privacy::eMax;
         int tunnelQuantity = bazarish::i2p::kDefaultTunnelQuantity;
+        std::string samHost;
+        int samPort = 0;
     };
 
     I2pFront(Options options, bazarish::i2p::Keys keys);

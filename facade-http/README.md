@@ -65,6 +65,14 @@ answers only the key the admin panel presents, named in `opsClients`; the facade
 makes its own certificate in `state` on first start and prints the hash of its
 key, which is what the panel is configured with.
 
+The I2P router runs inside the process unless `i2p.sam` names one outside it:
+`"i2p": {"sam": {"host": "127.0.0.1", "port": 7656}}`. The host is a loopback IPv4
+address (127.0.0.0/8), because the SAM bridge speaks in the clear; the port
+defaults to 7656. The destination, its blinded lease set, the privacy and the
+tunnel quantity are the same over SAM. That router keeps its own log and status:
+`i2p.logLevel` is refused at start and in the settings, and `/router` on the ops
+socket answers 503.
+
 `directListen` opens a third socket serving exactly what the I2P destination
 serves, over TLS with the same certificate. It is for a gateway the same
 operator runs: given a route, that gateway dials this address instead of the

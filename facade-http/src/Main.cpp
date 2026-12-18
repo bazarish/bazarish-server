@@ -23,11 +23,24 @@
 #include <string>
 #include <variant>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+
 namespace {
 
 constexpr const char* kDefaultHost = bazarish::ports::kLoopback;
 constexpr int kDefaultPort = bazarish::ports::kFacadePort;
 constexpr int kDefaultTunnelQuantity = 16;
+constexpr unsigned kLoopbackFirstOctet = 127;
+constexpr unsigned kFirstOctetShift = 24;
+constexpr int kMaxPort = 65535;
+
+bool loopbackIpv4(const std::string& host)
+{
+    in_addr address{};
+    return ::inet_pton(AF_INET, host.c_str(), &address) == 1
+        && (ntohl(address.s_addr) >> kFirstOctetShift) == kLoopbackFirstOctet;
+}
 
 void printUsage()
 {
@@ -47,7 +60,13 @@ void printUsage()
         "address travels in the server descriptor. The admin panel can replace it.\n"
         "\"directListen\" serves the same over TLS to a gateway given a route here.\n"
         "\"opsListen\" adds a private socket serving the operator-signed health,\n"
-        "settings and restart for the admin panel; it is never published to clients.\n",
+        "settings and restart for the admin panel; it is never published to clients.\n"
+        "\n"
+        "The I2P router runs inside the process unless \"i2p.sam\" names one outside it:\n"
+        "  \"i2p\": {\"sam\": {\"host\": \"127.0.0.1\", \"port\": 7656}}\n"
+        "The host is a loopback IPv4 address (127.0.0.0/8), because the SAM bridge speaks\n"
+        "in the clear; the port defaults to 7656. That router keeps its own log and\n"
+        "status: \"i2p.logLevel\" is refused and the ops router status answers 503.\n",
         bazarish::kBuildVersion);
 }
 
@@ -92,6 +111,25 @@ int main(const int argc, const char** argv)
         std::fprintf(stderr, "config: i2p.tunnelQuantity is between 1 and %d\n",
             bazarish::i2p::kMaxTunnelQuantity);
         return 2;
+    }
+    std::string samHost;
+    int samPort = 0;
+    if (config.has("i2p.sam")) {
+        samHost = config.text("i2p.sam.host");
+        samPort = static_cast<int>(config.number("i2p.sam.port", bazarish::i2p::kDefaultSamControlPort));
+        if (!loopbackIpv4(samHost)) {
+            std::fprintf(stderr, "config: i2p.sam.host is a loopback IPv4 address (127.0.0.0/8)\n");
+            return 2;
+        }
+        if (samPort < 1 || samPort > kMaxPort) {
+            std::fprintf(stderr, "config: i2p.sam.port is between 1 and %d\n", kMaxPort);
+            return 2;
+        }
+        if (i2pLogLevel != bazarish::i2p::I2pLogLevel::eNone) {
+            std::fprintf(stderr, "config: i2p.logLevel is for the router inside the process,"
+                                 " not the one at i2p.sam\n");
+            return 2;
+        }
     }
 
     bazarish::facade::FacadeOptions options;
@@ -152,6 +190,7 @@ int main(const int argc, const char** argv)
     options.tlsCertificate = credential.certificate.string();
     options.tlsKey = credential.key.string();
     options.opsClientPins = config.list("opsClients");
+    options.externalRouter = !samHost.empty();
     const auto restartHook = std::make_shared<std::function<void()>>();
     options.requestRestart = [restartHook]() {
         if (*restartHook) {
@@ -165,6 +204,8 @@ int main(const int argc, const char** argv)
     frontOptions.localPort = listen.port;
     frontOptions.privacy = privacy;
     frontOptions.tunnelQuantity = tunnelQuantity;
+    frontOptions.samHost = samHost;
+    frontOptions.samPort = samPort;
     bazarish::facade::I2pFront i2pFront(frontOptions, address->keys);
     options.routerStatus = [&i2pFront]() { return i2pFront.routerStatus(); };
 

@@ -286,6 +286,10 @@ void Facade::setupOpsRoutes()
         values.i2pTunnelQuantity
             = bazarish::server::tunnelQuantityIn(body, values.i2pTunnelQuantity);
         values.i2pLogLevel = bazarish::server::i2pLogLevelIn(body, values.i2pLogLevel);
+        if (options_.externalRouter
+            && values.i2pLogLevel != bazarish::i2p::i2pLogLevelName(bazarish::i2p::I2pLogLevel::eNone)) {
+            return refusal(409, "the I2P router is reached over SAM and keeps its own log");
+        }
 
         const FacadeSettings::Values before = options_.settings->get();
         try {

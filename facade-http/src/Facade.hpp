@@ -44,6 +44,7 @@ struct FacadeOptions {
     std::string tlsCertificate;
     std::string tlsKey;
     std::vector<std::string> opsClientPins;
+    bool externalRouter = false;
     std::shared_ptr<server::LogRing> logRing = std::make_shared<server::LogRing>();
 };
 

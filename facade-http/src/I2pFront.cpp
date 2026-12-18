@@ -63,6 +63,11 @@ void I2pFront::start()
     bazarish::i2p::RouterConfig routerConfig;
     routerConfig.dataDir = options_.stateDir / "i2p";
     routerConfig.role = bazarish::i2p::Role::eServer;
+    if (!options_.samHost.empty()) {
+        routerConfig.backend = bazarish::i2p::Backend::eSam;
+        routerConfig.samHost = options_.samHost;
+        routerConfig.samControlPort = options_.samPort;
+    }
     {
         auto router = std::make_unique<bazarish::i2p::Router>(routerConfig);
         const std::lock_guard<std::mutex> lock(routerMutex_);
@@ -103,6 +108,10 @@ void I2pFront::stop()
 
 bazarish::i2p::RouterStatus I2pFront::routerStatus() const
 {
+    if (!options_.samHost.empty()) {
+        throw std::runtime_error("the I2P router is at " + options_.samHost + ":"
+            + std::to_string(options_.samPort) + " over SAM: its status is that router's");
+    }
     const std::lock_guard<std::mutex> lock(routerMutex_);
     if (!router_) {
         throw std::runtime_error("the I2P router is not running");

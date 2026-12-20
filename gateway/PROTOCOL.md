@@ -53,6 +53,12 @@ tunnel, and the client learns that its destination was routed by the gateway
 gateway somebody else runs carries the flow over I2P because it has no such
 route to give.
 
+A client learns which of the hosts it dials this gateway reaches without I2P:
+`localRoute` says so for a destination made for one target, and such a dial
+answers sooner than one over tunnels. So a user can tell that a contact's
+address is published through the same gateway, or served by the server linked
+to it (A destination for one host, below).
+
 The operator does not see: the account identity keys, the profile database, the
 message content (end to end encrypted above this layer), or the master key of
 the account's serving destination.
@@ -128,6 +134,11 @@ nearly right is an oracle, and an oracle turns a secret path into a search.
 **The gateway is answerable for this on its own.** It emits one 404, from one
 template, in one time, for every request that is not on its path, and it does
 not rely on anything in front of it to have refused first.
+
+Two requests are refused before the path is looked at, alike on every path: a
+request target over 8 KiB gets a 414, and a cross-site write (a `POST` with
+`Sec-Fetch-Site: cross-site`) a 403 with a JSON error body. Neither tells where
+the gateway is; both tell a prober what answers on the host.
 
 Everything that is not the gateway is the **operator's front**, and it can be
 whatever they like - a real site, a holding page, a `proxy_pass` to somebody

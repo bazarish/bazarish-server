@@ -34,6 +34,18 @@ namespace {
 
 namespace fs = std::filesystem;
 
+constexpr std::string_view kNginxWordChars
+    = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_:/[]";
+
+// Anything else could close the directive it sits in and open another, in a file root loads.
+const std::string& nginxWord(const std::string& value, const std::string_view what)
+{
+    if (value.empty() || value.find_first_not_of(kNginxWordChars) != std::string::npos) {
+        throw std::invalid_argument("front: " + std::string(what) + " carries characters nginx would read as syntax");
+    }
+    return value;
+}
+
 template <auto Free>
 struct Freer {
     template <typename T>
@@ -241,6 +253,7 @@ std::string serverHead(
     if (certificate.has_value() == (spec.tls == server::FrontTls::eNone)) {
         throw std::logic_error("a front's certificate goes with TLS and only with it");
     }
+    nginxWord(spec.name, "the front's name");
     std::string site;
     if (spec.tls == server::FrontTls::eLetsEncrypt) {
         site += "server {\n    listen " + std::to_string(kHttpPort) + ";\n    server_name " + spec.name
@@ -306,9 +319,12 @@ std::optional<server::FrontSpec> applyRequest(const Layout& layout, const fs::pa
 std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
     const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
 {
+    if (!basePath.starts_with('/')) {
+        throw std::invalid_argument("front: the gateway's base path starts with /");
+    }
     return "map $http_upgrade $bazarish_upgrade {\n    default upgrade;\n    \"\" close;\n}\n\n"
-        + serverHead(spec, certificate, paths) + "\n    location = " + basePath + " {\n        proxy_pass http://"
-        + gateway
+        + serverHead(spec, certificate, paths) + "\n    location = " + nginxWord(basePath, "the gateway's base path")
+        + " {\n        proxy_pass http://" + nginxWord(gateway, "the gateway's address")
         + ";\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n"
           "        proxy_set_header Connection $bazarish_upgrade;\n        proxy_read_timeout "
         + std::to_string(kStreamSeconds) + "s;\n    }\n\n" + coverBlock(spec, paths) + "}\n";
@@ -317,7 +333,8 @@ std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath
 std::string portalSite(const server::FrontSpec& spec, const std::string& portal,
     const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
 {
-    return serverHead(spec, certificate, paths) + "\n    location / {\n        proxy_pass http://" + portal
+    return serverHead(spec, certificate, paths) + "\n    location / {\n        proxy_pass http://"
+        + nginxWord(portal, "the portal's address")
         + ";\n        proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n}\n";
 }
 

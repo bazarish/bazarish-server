@@ -91,6 +91,12 @@ try {
     CHECK(has(portalSite, "root /var/lib/bazarish-front/acme;"));
     CHECK(!has(portalSite, "cover"));
     CHECK_THROWS(bazarish::setup::portalSite(portal, "127.0.0.1:8422", std::nullopt, kPaths));
+    CHECK_THROWS(bazarish::setup::portalSite(portal, "127.0.0.1:8422;\n}\nserver { root /", kCertificate, kPaths));
+    CHECK_THROWS(bazarish::setup::nginxSite(stub, "/x { return 200; } location /y", kGateway, kCertificate, kPaths));
+    CHECK_THROWS(bazarish::setup::nginxSite(stub, kBasePath, "127.0.0.1:8440; include /etc", kCertificate, kPaths));
+    CHECK_THROWS(bazarish::server::frontSpecFrom(
+        nlohmann::json{{"name", std::string("203.0.113.7\0;\n}", 15)}, {"port", 443}, {"tls", "selfsigned"}},
+        bazarish::server::FrontRole::eGateway));
 
     const testutil::ScratchDir scratch("front");
     const bazarish::setup::FrontCertificate named = bazarish::setup::frontSelfSigned(scratch.path() / "dns", stub);

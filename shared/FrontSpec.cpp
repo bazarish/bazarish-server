@@ -80,13 +80,14 @@ std::string bracketed(const std::string& host)
 bool isIpLiteral(const std::string& name)
 {
     unsigned char address[sizeof(in6_addr)];
-    return inet_pton(AF_INET, name.c_str(), address) == 1 || inet_pton(AF_INET6, name.c_str(), address) == 1;
+    return name.find('\0') == std::string::npos
+        && (inet_pton(AF_INET, name.c_str(), address) == 1 || inet_pton(AF_INET6, name.c_str(), address) == 1);
 }
 
 bool isIpv6Literal(const std::string& name)
 {
     unsigned char address[sizeof(in6_addr)];
-    return inet_pton(AF_INET6, name.c_str(), address) == 1;
+    return name.find('\0') == std::string::npos && inet_pton(AF_INET6, name.c_str(), address) == 1;
 }
 
 int frontStandardPort(const FrontTls tls)

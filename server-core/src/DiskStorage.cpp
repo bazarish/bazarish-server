@@ -509,6 +509,16 @@ bool DiskStorage::hasSeen(const std::string& user, const std::string& deliveryId
     return fs::exists(userDir(user) / "seen" / deliveryId);
 }
 
+void DiskStorage::noteSeen(const std::string& user, const std::string& deliveryId, const std::int64_t receivedAt)
+{
+    requireFingerprint(user);
+    requireSafeId(deliveryId);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const fs::path seen = userDir(user) / "seen";
+    createDirectoryDurably(seen);
+    writeFileAtomic(seen / deliveryId, std::to_string(receivedAt));
+}
+
 bool DiskStorage::allowContactRequest(const std::string& user, const std::int64_t now)
 {
     requireFingerprint(user);

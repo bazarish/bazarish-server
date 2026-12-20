@@ -96,6 +96,7 @@ public:
     bool isPendingFor(const std::string& user, const std::string& blobId,
         const std::string& clientId);
     bool hasSeen(const std::string& user, const std::string& deliveryId);
+    void noteSeen(const std::string& user, const std::string& deliveryId, std::int64_t receivedAt);
     bool allowContactRequest(const std::string& user, std::int64_t now);
     std::size_t countHeld(const std::string& user, const std::string& deliveryClass);
     std::vector<PendingEntry> listPending(const std::string& user,

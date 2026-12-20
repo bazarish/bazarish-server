@@ -73,16 +73,11 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
     outcome.deliveryId = deliveryId;
 
     const bool servedHere = mailbox == owner;
-    if (servedHere
-        && (storage_.hasBlob(mailbox, deliveryId) || storage_.hasSeen(mailbox, deliveryId))) {
+    if (storage_.hasBlob(owner, deliveryId) || storage_.hasSeen(owner, deliveryId)) {
         return delivered();
     }
 
     if (deliveryClass == kContactDeliveryClass) {
-        if (!storage_.allowContactRequest(owner, now)) {
-            return fail(ErrorCode::eContactRateLimited,
-                "this address is taking too many contact requests right now - try again shortly");
-        }
         if (storage_.countHeld(owner, kContactDeliveryClass) >= kMaxPendingContactRequests) {
             bazarish::log::debug("contact request deferred: {} already holds {}",
                 bazarish::log::redact(owner), kMaxPendingContactRequests);
@@ -90,10 +85,7 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
         }
     }
 
-    if (!servedHere) {
-        if (deliveryClass == kContactDeliveryClass) {
-            return delivered();
-        }
+    if (!servedHere && deliveryClass == kContentDeliveryClass) {
         bazarish::log::debug("delivery refused: this destination is not that mailbox's");
         return fail(ErrorCode::eDeliveryRejected, "delivery rejected");
     }
@@ -123,6 +115,18 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
         return fail(ErrorCode::eContactRateLimited,
             "this address has already sent a contact request; a request comes from an address "
             "of its own");
+    }
+    if (deliveryClass == kContactDeliveryClass && !storage_.allowContactRequest(owner, now)) {
+        return fail(ErrorCode::eContactRateLimited,
+            "this address is taking too many contact requests right now - try again shortly");
+    }
+    // A contact request to a mailbox not served here is answered as one to the served mailbox would be.
+    if (!servedHere) {
+        if (storage_.usage(owner) + payload.size() > storage_.userQuota(owner, options_.defaultQuotaBytes)) {
+            return fail(ErrorCode::eContactRateLimited, kContactsWaitingRefusal);
+        }
+        storage_.noteSeen(owner, deliveryId, now);
+        return delivered();
     }
 
     if (deliveryClass == kContentDeliveryClass && !mailPerPass_.allow(toHex(keyDigest(pass)), now)) {

@@ -306,6 +306,39 @@ try {
     }
 
     {
+        const std::string target = toBase32(Bytes(32, 0x46));
+        const Bytes oversized(bazarish::kMaxContactRequestBytes + 1, 0x55);
+        for (std::size_t i = 0; i <= bazarish::kContactRequestsPerMinute; ++i) {
+            const FederationDeliverResult refused = roundTrip(engine,
+                makeSealed(sealingPublic, "contact", target, "big-" + std::to_string(i), {}), oversized, target);
+            CHECK(refused.errorCode == "CONTACT_REQUEST_TOO_LARGE");
+        }
+        CHECK(roundTrip(engine, makeSealed(sealingPublic, "contact", target, "fits", {}), Bytes(64, 0x41), target)
+                  .delivered);
+    }
+
+    {
+        const Bytes payload(64, 0x41);
+        const Bytes oversized(bazarish::kMaxContactRequestBytes + 1, 0x55);
+        const auto answers = [&](const std::string& owner, const std::string& mailbox) {
+            const auto ask = [&](const std::string& id, const Bytes& named, const Bytes& carried) {
+                const DeliveryEngine::Outcome outcome = engine.deliver(
+                    sealWith(makeSealed(sealingPublic, "contact", mailbox, id, {}), named), carried, kNow,
+                    servingKey(), owner, "peer-of-" + owner);
+                return outcome.delivered ? std::string("delivered") : outcome.errorCode;
+            };
+            return std::vector<std::string>{ask("big", oversized, oversized), ask("forged", payload, Bytes(64, 0x42)),
+                ask("first", payload, payload), ask("first", payload, payload), ask("second", payload, payload)};
+        };
+        const std::string served = toBase32(Bytes(32, 0x47));
+        const std::vector<std::string> expected{
+            "CONTACT_REQUEST_TOO_LARGE", "DELIVERY_REJECTED", "delivered", "delivered", "CONTACT_RATE_LIMITED"};
+        CHECK(answers(served, served) == expected);
+        CHECK(answers(toBase32(Bytes(32, 0x48)), toBase32(Bytes(32, 0x49))) == expected);
+        CHECK(storage.listPending(served, "dev").size() == 1);
+    }
+
+    {
         const std::string stranger = toBase32(Bytes(32, 0x44));
         const Bytes payload(64, 0x41);
         for (std::size_t i = 0; i < bazarish::kContactRequestsPerMinute; ++i) {

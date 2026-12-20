@@ -86,6 +86,7 @@ private:
     void rawOpened(const http::SocketPtr& raw);
     void rawMessage(const http::SocketPtr& raw, const std::vector<unsigned char>& message);
     void rawClosed(const http::SocketPtr& raw);
+    std::vector<http::SocketPtr> lateOpenings() const;
     void noteFlags(const http::SocketPtr& raw, std::uint8_t flags);
     void handshake(const http::SocketPtr& raw, const Bytes& message);
     void establish(const http::SocketPtr& raw, std::shared_ptr<gateway::Records> records,
@@ -213,8 +214,13 @@ private:
     const std::shared_ptr<StatusBell> statusBell_ = std::make_shared<StatusBell>();
     mutable auth::ReplayCache operatorReplays_;
     std::map<http::SocketPtr, Connection> connections_;
-    // A raw socket that has not yet joined a session or made one, and how often it missed.
-    std::map<http::SocketPtr, int> openings_;
+    struct Opening {
+        std::chrono::steady_clock::time_point openedAt;
+        Bytes nonce;
+        int missed = 0;
+    };
+    // A raw socket that has not yet joined a session or made one.
+    std::map<http::SocketPtr, Opening> openings_;
     std::map<http::SocketPtr, std::shared_ptr<gateway::ChannelSocket>> channels_;
     std::map<std::string, Local> published_;
     std::map<std::string, std::chrono::steady_clock::time_point> goneHere_;

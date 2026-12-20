@@ -145,8 +145,9 @@ Every socket opens the same way, so a watcher cannot tell a new session from a
 returning one:
 
 1. **The card.** The gateway speaks first: its card - its sealing key, signed by
-   its identity - padded with a random number of bytes and sealed under a key
-   derived from the fingerprint in the link (`Cover`). Without the link the
+   its identity - and 16 random bytes of this socket alone, padded with a random
+   number of bytes and sealed under a key derived from the fingerprint in the
+   link (`Cover`). Without the link the
    bytes are noise; with it, the client checks the signature against the
    fingerprint, and a card that is not the link's gateway's ends the socket
    ("not the gateway the link names").
@@ -156,7 +157,9 @@ returning one:
    ticket it does not hold, noise of the same length, which the client cannot
    open and takes for a session that is gone.
 3. **Or a new session:** the client makes a hybrid key for this session alone,
-   seals it to the card's key with random padding, and sends it. The gateway
+   seals it with the socket's 16 bytes to the card's key with random padding, and
+   sends it. A hello that carries another socket's bytes is not one, so a hello
+   seen once cannot open a session again. The gateway
    answers, sealed to that key and signed by its identity: a fresh session key
    (ChaCha20-Poly1305, 32 bytes), the salt of this socket and `kTicketsHeld`
    tickets. A client whose join was refused does this on the same socket.
@@ -857,7 +860,8 @@ is `refused`. A stream to a destination of another session on the same gateway
 is reset `refused` when that session holds `kMaxStreamsPerSession` streams. The
 gateway as a whole holds at most 1024 sockets that have not yet made or joined a
 session, 4096 sessions and 16384 destinations: a socket or a hello over that is
-closed, a destination over it is `refused`.
+closed, a destination over it is `refused`. A socket that has made or joined no
+session 20 s after it opened is closed; a ping does not keep it.
 A LeaseSet that is not in the netDb yet is the one reason to dial again: the
 gateway asks again as soon as a lookup comes back empty, until the deadline. A
 router that knows no floodfill has nobody to ask, and the dial ends at once

@@ -44,6 +44,7 @@ constexpr std::chrono::seconds kServerHandshake{10};
 constexpr std::size_t kMaxServedListBytes = 16 * 1024 * 1024;
 
 constexpr std::size_t kMaxOpenings = 1024;
+constexpr std::chrono::seconds kOpeningLimit{20};
 constexpr std::size_t kMaxSessions = 4096;
 constexpr std::size_t kMaxEndpoints = 16384;
 
@@ -606,12 +607,13 @@ std::shared_ptr<i2p::Endpoint> Gateway::endpointFor(const i2p::EndpointConfig& c
 
 void Gateway::rawOpened(const http::SocketPtr& raw)
 {
+    const Bytes nonce = randomBytes(gateway::kOpeningNonceBytes);
     bool full = false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         full = openings_.size() >= kMaxOpenings;
         if (!full) {
-            openings_[raw] = 0;
+            openings_[raw] = Opening{std::chrono::steady_clock::now(), nonce};
         }
     }
     if (full) {
@@ -619,7 +621,7 @@ void Gateway::rawOpened(const http::SocketPtr& raw)
         refuse(raw, "the gateway holds as many openings as it may");
         return;
     }
-    const Bytes card = cover_.seal(gateway::padded(card_));
+    const Bytes card = cover_.seal(gateway::openingCard(card_, nonce));
     raw->send(std::vector<unsigned char>(card.begin(), card.end()));
 }
 
@@ -684,6 +686,19 @@ void Gateway::rawClosed(const http::SocketPtr& raw)
     }
 }
 
+std::vector<http::SocketPtr> Gateway::lateOpenings() const
+{
+    const std::chrono::steady_clock::time_point due = std::chrono::steady_clock::now() - kOpeningLimit;
+    std::vector<http::SocketPtr> late;
+    const std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [raw, opening] : openings_) {
+        if (opening.openedAt <= due) {
+            late.push_back(raw);
+        }
+    }
+    return late;
+}
+
 void Gateway::handshake(const http::SocketPtr& raw, const Bytes& message)
 {
     const std::int64_t now = nowSeconds();
@@ -709,7 +724,15 @@ void Gateway::handshake(const http::SocketPtr& raw, const Bytes& message)
             return;
         }
     }
-    if (const std::optional<Key> client = gateway::openHello(cover_, message, sealing_)) {
+    Bytes nonce;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = openings_.find(raw);
+        if (found != openings_.end()) {
+            nonce = found->second.nonce;
+        }
+    }
+    if (const std::optional<Key> client = gateway::openHello(cover_, message, sealing_, nonce)) {
         gateway::Welcome welcome;
         welcome.sessionKey = SecretBytes(randomBytes(gateway::kSessionKeyBytes));
         welcome.salt = randomBytes(gateway::kTicketBytes);
@@ -739,7 +762,7 @@ void Gateway::handshake(const http::SocketPtr& raw, const Bytes& message)
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto found = openings_.find(raw);
-        again = found != openings_.end() && found->second++ == 0;
+        again = found != openings_.end() && found->second.missed++ == 0;
     }
     if (!again) {
         ++refused_;
@@ -2455,6 +2478,9 @@ void Gateway::statusLoop()
         }
         for (const std::shared_ptr<Session>& gone : swept) {
             retire(gone);
+        }
+        for (const http::SocketPtr& late : lateOpenings()) {
+            refuse(late, "an opening that made no session in time");
         }
         lapseDelegations(nowSeconds());
 

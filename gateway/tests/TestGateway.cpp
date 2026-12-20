@@ -48,6 +48,7 @@ constexpr const char* kPath = "/f3a9c2e1b7d4";
 constexpr const char* kHealthPath = "/healthz";
 constexpr int kSweepGraceSeconds = 5;
 constexpr int kDialDeadlineSeconds = 4;
+constexpr std::chrono::seconds kOpeningWait{30};
 // Routed to a socket that never answers the handshake: the dial runs out its deadline.
 constexpr const char* kNowhere = "fkc4nkqn6k2bwrqsgbabnkyx4g5s2cp3nvnrdnkqxz4bzcbzrfaa.b32.i2p";
 constexpr const char* kUncheckedPin = "a pin no handshake gets far enough to check";
@@ -349,6 +350,41 @@ try {
         CHECK(testutil::waitFor([&warnings]() {
             return warnings.closedFor("an opening that is neither a hello nor a join") == 1;
         }));
+    }
+    {
+        tcp::socket raw(io);
+        raw.connect(tcp::endpoint(asio::ip::make_address("127.0.0.1"),
+            static_cast<unsigned short>(port)));
+        websocket::stream<tcp::socket> idle(std::move(raw));
+        idle.handshake("127.0.0.1", kPath);
+        idle.binary(true);
+        (void)readRaw(idle);
+        CHECK(testutil::waitFor([&idle, &warnings]() {
+            boost::system::error_code pinged;
+            idle.ping({}, pinged);
+            return warnings.closedFor("an opening that made no session in time") >= 1;
+        }, kOpeningWait));
+    }
+    {
+        const auto opened = [&io, port]() {
+            tcp::socket raw(io);
+            raw.connect(tcp::endpoint(asio::ip::make_address("127.0.0.1"),
+                static_cast<unsigned short>(port)));
+            auto stream = std::make_unique<websocket::stream<tcp::socket>>(std::move(raw));
+            stream->handshake("127.0.0.1", kPath);
+            stream->binary(true);
+            return stream;
+        };
+        const Cover cover(fingerprint);
+        const auto first = opened();
+        const Hello captured
+            = makeHello(cover, readOpeningCard(cover.open(readRaw(*first))->bytes(), fingerprint));
+        const auto second = opened();
+        (void)readRaw(*second);
+        writeRaw(*second, captured.message);
+        CHECK(!openWelcome(cover, readRaw(*second), captured.ephemeral, fingerprint).has_value());
+        writeRaw(*first, captured.message);
+        CHECK(openWelcome(cover, readRaw(*first), captured.ephemeral, fingerprint).has_value());
     }
     for (const std::string& secret : {std::string(kPath), std::string("127.0.0.1"), fingerprint,
              toBase64(seat.key.bytes()), toBase64(unsealed.key.bytes())}) {

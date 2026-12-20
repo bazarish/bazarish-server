@@ -65,7 +65,7 @@ inline Dialled dial(asio::io_context& io, const int port, const std::string& pat
     if (!card.has_value()) {
         return out;
     }
-    const Key sealing = cardSealingKey(unpadded(card->bytes()), fingerprint);
+    const OpeningCard opening = readOpeningCard(card->bytes(), fingerprint);
     if (join && !seat.tickets.empty()) {
         const Bytes ticket = seat.tickets.front();
         seat.tickets.pop_front();
@@ -78,7 +78,7 @@ inline Dialled dial(asio::io_context& io, const int port, const std::string& pat
         }
     }
     if (out.records == nullptr) {
-        const Hello hello = makeHello(cover, sealing);
+        const Hello hello = makeHello(cover, opening);
         writeRaw(*stream, hello.message);
         const std::optional<Welcome> welcome
             = openWelcome(cover, readRaw(*stream), hello.ephemeral, fingerprint);

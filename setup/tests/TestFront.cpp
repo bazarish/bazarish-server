@@ -61,6 +61,8 @@ try {
     CHECK(has(stubSite, "root /usr/share/bazarish-gateway/cover;"));
     CHECK(has(stubSite, "ssl_certificate /etc/bazarish/front/front.crt;"));
     CHECK(!has(stubSite, "listen 80;"));
+    CHECK(has(stubSite, "access_log off;"));
+    CHECK(has(stubSite, "error_log /var/log/nginx/error.log crit;"));
 
     const FrontSpec encrypted{
         "gw.example.org", kOtherPort, FrontTls::eLetsEncrypt, FrontCover::eProxy, "https://example.com/"};

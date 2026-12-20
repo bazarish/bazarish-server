@@ -92,6 +92,7 @@ constexpr long kVersionV3 = 2;
 constexpr int kHttpPort = 80;
 constexpr int kDefaultHttpsPort = 443;
 constexpr int kStreamSeconds = 3600;
+constexpr char kQuietLogs[] = "    access_log off;\n    error_log /var/log/nginx/error.log crit;\n";
 constexpr char kCertificateName[] = "front.crt";
 constexpr char kKeyName[] = "front.key";
 constexpr char kSystemdRunning[] = "/run/systemd/system";
@@ -257,14 +258,14 @@ std::string serverHead(
     std::string site;
     if (spec.tls == server::FrontTls::eLetsEncrypt) {
         site += "server {\n    listen " + std::to_string(kHttpPort) + ";\n    server_name " + spec.name
-            + ";\n    location /.well-known/acme-challenge/ {\n        root " + paths.acmeRoot.string()
+            + ";\n" + kQuietLogs + "    location /.well-known/acme-challenge/ {\n        root " + paths.acmeRoot.string()
             + ";\n    }\n    location / {\n        return 301 https://" + spec.name + portSuffix(spec.port)
             + "$request_uri;\n    }\n}\n\n";
     }
     const std::string ssl = certificate.has_value() ? " ssl" : "";
     const std::string listen = server::isIpv6Literal(spec.name) ? "[::]:" + std::to_string(spec.port)
                                                                  : std::to_string(spec.port);
-    site += "server {\n    listen " + listen + ssl + ";\n    server_name " + spec.name + ";\n";
+    site += "server {\n    listen " + listen + ssl + ";\n    server_name " + spec.name + ";\n" + kQuietLogs;
     if (certificate.has_value()) {
         site += "    ssl_certificate " + certificate->certificate.string() + ";\n    ssl_certificate_key "
             + certificate->key.string() + ";\n    ssl_protocols TLSv1.2 TLSv1.3;\n";

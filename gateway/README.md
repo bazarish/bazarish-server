@@ -86,6 +86,8 @@ map $http_upgrade $upgrade { default upgrade; "" close; }
 
 server {
     server_name gateway.example;
+    access_log off;
+    error_log /var/log/nginx/error.log crit;
 
     location = /<basePath> {
         proxy_pass http://127.0.0.1:8440;

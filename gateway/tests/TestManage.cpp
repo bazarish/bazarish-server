@@ -56,10 +56,16 @@ std::string inviteLink(const int webPort, const std::string& token)
     return bazarish::parseJson(made.body).at("link").get<std::string>();
 }
 
+std::string nodeKeyOf(const int port)
+{
+    const http::ClientResponse card = call(port, "GET", bazarish::peer::kCardPath);
+    return bazarish::peer::cardFingerprint(bazarish::Bytes(card.body.begin(), card.body.end()));
+}
+
 http::ClientResponse signedCall(const int port, const bazarish::Identity& key, const std::string& method,
     const std::string& target, const std::string& body = {})
 {
-    return sealedCall(port, method, target, signedHeaders(key, method, target, body), body);
+    return sealedCall(port, method, target, testutil::signedHeadersTo(key, nodeKeyOf(port), method, target, body), body);
 }
 
 Headers signedIn(const int webPort, const bazarish::Identity& key, int* status, const Headers& extra = {})
@@ -133,6 +139,12 @@ try {
     const std::string wrong = nlohmann::json{{"invite", "00"}}.dump();
     CHECK(signedCall(i2p, owner, "POST", "/ui/admin/join", wrong).status == kForbidden);
     const std::string right = nlohmann::json{{"invite", secret}}.dump();
+    CHECK(sealedCall(i2p, "POST", "/ui/admin/join", signedHeaders(owner, "POST", "/ui/admin/join", right), right).status
+        == kForbidden);
+    CHECK(sealedCall(i2p, "POST", "/ui/admin/join",
+              testutil::signedHeadersTo(owner, stranger.fingerprint(), "POST", "/ui/admin/join", right), right)
+              .status
+        == kForbidden);
     CHECK(signedCall(i2p, owner, "POST", "/ui/admin/join", right).status == kOk);
     CHECK(signedCall(i2p, stranger, "POST", "/ui/admin/join", right).status == kForbidden);
     CHECK(bazarish::parseJson(bazarish::readFileText(config)).at("admin") == owner.fingerprint());
@@ -146,7 +158,7 @@ try {
     CHECK(shown.at("link").get<std::string>().find("gw.example.org") != std::string::npos);
     CHECK(signedCall(i2p, stranger, "GET", "/ui/status").status == kUnauthorized);
 
-    const Headers once = signedHeaders(owner, "GET", "/ui/settings", {});
+    const Headers once = testutil::signedHeadersTo(owner, nodeKey, "GET", "/ui/settings", {});
     CHECK(sealedCall(i2p, "GET", "/ui/settings", once).status == kOk);
     CHECK(sealedCall(i2p, "GET", "/ui/settings", once).status == kUnauthorized);
 

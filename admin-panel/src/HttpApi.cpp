@@ -1006,8 +1006,9 @@ void HttpApi::registerApi(http::Server& server, const Admit& admit)
 std::optional<std::string> HttpApi::signedAdmin(const http::Request& request)
 {
     try {
-        return auth::authorizeRequest(http::collectAuthHeaders(request), nowSeconds(), request.method,
-            request.target, Bytes(request.body.begin(), request.body.end()), settings_->get().admins, replay_);
+        return auth::authorizeRequestTo(http::collectAuthHeaders(request), manageKey_->identity.fingerprint(),
+            nowSeconds(), request.method, request.target, Bytes(request.body.begin(), request.body.end()),
+            settings_->get().admins, replay_);
     } catch (const std::exception& error) {
         bazarish::log::debug("a panel call over I2P was refused: {}", error.what());
         return std::nullopt;
@@ -1043,8 +1044,9 @@ int HttpApi::bindManage()
     registerApi(*manageRoutes_, [this](const http::Request& request) { return signedAdmin(request); });
     manageRoutes_->post("/api/admin/join", filled([this](const http::Request& request, http::Response& response) {
         try {
-            const std::string fingerprint = auth::verifyRequest(http::collectAuthHeaders(request), nowSeconds(),
-                request.method, request.target, Bytes(request.body.begin(), request.body.end()), replay_);
+            const std::string fingerprint = auth::verifyRequestTo(http::collectAuthHeaders(request),
+                manageKey_->identity.fingerprint(), nowSeconds(), request.method, request.target,
+                Bytes(request.body.begin(), request.body.end()), replay_);
             const nlohmann::json body = bazarish::parseJson(request.body);
             if (!invites_.take(body.value("invite", std::string()), nowSeconds())) {
                 throw std::runtime_error("the invite is used or has expired");

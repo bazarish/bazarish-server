@@ -512,15 +512,15 @@ try {
                   .expiresUnix
             > now);
 
-        const std::string id = auth::sessionIdOf(secret, auth::HashEra::eKeyDigest);
-        const SecretBytes tunnelKey = tunnel::deriveTunnelKey(secret, id, auth::HashEra::eKeyDigest);
+        const std::string id = auth::sessionIdOf(secret);
+        const SecretBytes tunnelKey = tunnel::deriveTunnelKey(secret, id);
         const std::uint64_t seq = 1;
         const std::string handle = auth::sessionHandle(secret, seq);
         tunnel::Request inner;
         inner.method = "GET";
         inner.path = "/v1/account/i2p-status";
-        const auth::Headers mac = auth::macRequest(handle, auth::deriveSessionKey(secret, id, auth::HashEra::eKeyDigest),
-            seq, now, inner.method, inner.path, {}, auth::HashEra::eKeyDigest);
+        const auth::Headers mac = auth::macRequest(handle, auth::deriveSessionKey(secret, id),
+            seq, now, inner.method, inner.path, {});
         inner.headers = std::map<std::string, std::string>(mac.begin(), mac.end());
         const http::ClientResponse carried
             = post(tunnel::carry(handle, tunnelKey, tunnel::Direction::eRequest, tunnel::encodeRequest(inner)));

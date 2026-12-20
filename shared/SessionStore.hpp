@@ -23,11 +23,10 @@ public:
         SecretBytes tunnelKey;
         std::int64_t expiresUnix = 0;
         std::uint64_t lastSeq = 0;
-        auth::HashEra era = auth::HashEra::eKeyDigest;
     };
 
-    std::string open(const auth::DeviceCaller& caller, const SecretBytes& secret, auth::HashEra era,
-        std::int64_t now, std::int64_t& outExpiresUnix);
+    std::string open(const auth::DeviceCaller& caller, const SecretBytes& secret, std::int64_t now,
+        std::int64_t& outExpiresUnix);
 
     std::optional<Session> findByHandle(const std::string& handle, std::int64_t now);
 

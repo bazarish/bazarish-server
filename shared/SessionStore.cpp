@@ -19,9 +19,9 @@ constexpr std::size_t kMaxSessions = 16384;
 }  // namespace
 
 std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretBytes& secret,
-    const auth::HashEra era, const std::int64_t now, std::int64_t& outExpiresUnix)
+    const std::int64_t now, std::int64_t& outExpiresUnix)
 {
-    const std::string id = auth::sessionIdOf(secret, era);
+    const std::string id = auth::sessionIdOf(secret);
     const std::int64_t span
         = auth::kSessionMaxLifetimeSeconds - auth::kSessionMinLifetimeSeconds;
     const Bytes draw = randomBytes(kJitterBytes);
@@ -30,8 +30,7 @@ std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretByt
     Session session;
     session.id = id;
     session.caller = caller;
-    session.key = auth::deriveSessionKey(secret, id, era);
-    session.era = era;
+    session.key = auth::deriveSessionKey(secret, id);
     session.secret = secret;
     session.expiresUnix = now + auth::kSessionMinLifetimeSeconds + jitter;
     {

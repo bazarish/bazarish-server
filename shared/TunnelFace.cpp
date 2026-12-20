@@ -76,9 +76,9 @@ void TunnelFace::serve(
                 nowSeconds(), tunnel::kHelloMethod, tunnel::kHelloPath,
                 tunnel::helloSigned(hello.secret, serverFingerprint_).bytes(), replays_);
             std::int64_t expiresUnix = 0;
-            const std::string id = sessions_.open(caller, hello.secret, hello.era, nowSeconds(), expiresUnix);
-            sessions_.setTunnelKey(id, tunnel::deriveTunnelKey(hello.secret, id, hello.era));
-            sealed(tunnel::sealWelcome({expiresUnix, hello.era}, Key::fromPublicDer(hello.replyKeyDer)));
+            const std::string id = sessions_.open(caller, hello.secret, nowSeconds(), expiresUnix);
+            sessions_.setTunnelKey(id, tunnel::deriveTunnelKey(hello.secret, id));
+            sealed(tunnel::sealWelcome({expiresUnix}, Key::fromPublicDer(hello.replyKeyDer)));
         } catch (const std::exception& error) {
             log::debug("a tunnel did not open: {}", error.what());
             refuse();
@@ -155,7 +155,7 @@ Caller TunnelFace::authenticate(const http::Request& request)
         }
         try {
             const std::uint64_t seq = auth::verifyMac(authHeaders, session->key, nowSeconds(),
-                request.method, request.target, bodyBytes(request), session->era);
+                request.method, request.target, bodyBytes(request));
             if (!sessions_.acceptSeq(handle, seq, nowSeconds())) {
                 return refusal(
                     errorResponse(401, ErrorCode::eSessionInvalid, "sequence replayed"));

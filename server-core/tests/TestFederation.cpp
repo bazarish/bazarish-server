@@ -21,7 +21,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
@@ -208,11 +207,10 @@ try {
 
     {
         const Bytes older = deliveryPass(randomBytes(kDeliverySecretSize), std::string(52, 'c'));
-        CHECK(storage.registerPasses(alice, {legacyDeliveryPassHandle(older)}, kMaxPassesPerMailbox));
+        CHECK(storage.registerPasses(alice, {sha256(older)}, kMaxPassesPerMailbox));
         const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-older", older);
-        CHECK(roundTrip(engine, sealed, payload, alice).delivered);
-        CHECK(storage.revokePasses(alice, {legacyDeliveryPassHandle(older)}) == 1);
-        std::fprintf(stderr, "TestFederation: a pass registered by its SHA-256 handle still delivers\n");
+        CHECK(!roundTrip(engine, sealed, payload, alice).delivered);
+        CHECK(storage.revokePasses(alice, {sha256(older)}) == 1);
     }
 
     {

@@ -45,10 +45,16 @@ constexpr char kInviteMark[] = "&invite=";
 constexpr char kLogInstance[] = "run-1";
 constexpr std::uint64_t kLogSeq = 7;
 
+std::string nodeKeyOf(const int port)
+{
+    const http::ClientResponse card = call(port, "GET", peer::kCardPath);
+    return peer::cardFingerprint(Bytes(card.body.begin(), card.body.end()));
+}
+
 http::ClientResponse signedCall(const int port, const Identity& key, const std::string& method,
     const std::string& target, const std::string& body = {})
 {
-    return sealedCall(port, method, target, signedHeaders(key, method, target, body), body);
+    return sealedCall(port, method, target, testutil::signedHeadersTo(key, nodeKeyOf(port), method, target, body), body);
 }
 
 std::string secretOf(const std::string& link)
@@ -138,7 +144,11 @@ try {
     const http::ClientResponse me = signedCall(i2p, owner, "GET", "/api/me");
     CHECK(me.status == kOk);
     CHECK(parseJson(me.body).at("you") == owner.fingerprint());
-    const Headers once = signedHeaders(owner, "GET", "/api/panel", {});
+    CHECK(sealedCall(i2p, "GET", "/api/me", signedHeaders(owner, "GET", "/api/me", {})).status == kUnauthorized);
+    CHECK(sealedCall(i2p, "GET", "/api/me", testutil::signedHeadersTo(owner, stranger.fingerprint(), "GET", "/api/me", {}))
+              .status
+        == kUnauthorized);
+    const Headers once = testutil::signedHeadersTo(owner, nodeKey, "GET", "/api/panel", {});
     CHECK(sealedCall(i2p, "GET", "/api/panel", once).status == kOk);
     CHECK(sealedCall(i2p, "GET", "/api/panel", once).status == kUnauthorized);
 

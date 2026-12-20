@@ -164,8 +164,9 @@ std::optional<std::string> Manage::admitted(const Face face, const http::Request
     }
     if (face == Face::eI2p) {
         try {
-            return auth::authorizeRequest(http::collectAuthHeaders(request), nowSeconds(), request.method,
-                request.target, Bytes(request.body.begin(), request.body.end()), {held}, replay_);
+            return auth::authorizeRequestTo(http::collectAuthHeaders(request), manageKey_->identity.fingerprint(),
+                nowSeconds(), request.method, request.target, Bytes(request.body.begin(), request.body.end()), {held},
+                replay_);
         } catch (const std::exception& error) {
             log::debug("a management call over I2P was refused: {}", error.what());
             return std::nullopt;
@@ -258,7 +259,8 @@ void Manage::routes(http::Server& server, const Face face)
     if (face == Face::eI2p) {
         server.post("/ui/admin/join", [this](const http::Request& request) {
             try {
-                const std::string fingerprint = auth::verifyRequest(http::collectAuthHeaders(request), nowSeconds(),
+                const std::string fingerprint = auth::verifyRequestTo(http::collectAuthHeaders(request),
+                    manageKey_->identity.fingerprint(), nowSeconds(),
                     request.method, request.target, Bytes(request.body.begin(), request.body.end()), replay_);
                 const nlohmann::json body = bazarish::parseJson(request.body);
                 join(body.value("invite", std::string()), fingerprint, nowSeconds());

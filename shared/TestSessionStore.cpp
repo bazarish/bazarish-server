@@ -28,7 +28,7 @@ try {
     {
         SessionStore sessions;
         std::int64_t expires = 0;
-        const std::string id = sessions.open(kCaller, secret, auth::HashEra::eKeyDigest, kNow, expires);
+        const std::string id = sessions.open(kCaller, secret, kNow, expires);
         CHECK(!id.empty());
         CHECK(sessions.size() == 1);
         CHECK(id == toHex(keyDigest(secret.bytes())).substr(0, 32));
@@ -41,7 +41,7 @@ try {
             CHECK(found.has_value());
             CHECK(found->caller.user == kUser);
             CHECK(found->caller.device == kCaller.device);
-            CHECK(found->key == auth::deriveSessionKey(secret, id, auth::HashEra::eKeyDigest));
+            CHECK(found->key == auth::deriveSessionKey(secret, id));
         }
         CHECK(!sessions.findByHandle(auth::sessionHandle(secret, kHandleWindow + 1), kNow)
                    .has_value());
@@ -52,7 +52,7 @@ try {
     {
         SessionStore sessions;
         std::int64_t expires = 0;
-        (void)sessions.open(kCaller, secret, auth::HashEra::eKeyDigest, kNow, expires);
+        (void)sessions.open(kCaller, secret, kNow, expires);
 
         const std::string handle5 = auth::sessionHandle(secret, 5);
         CHECK(sessions.acceptSeq(handle5, 5, kNow));
@@ -73,7 +73,7 @@ try {
     {
         SessionStore sessions;
         std::int64_t expires = 0;
-        (void)sessions.open(kCaller, secret, auth::HashEra::eKeyDigest, kNow, expires);
+        (void)sessions.open(kCaller, secret, kNow, expires);
         const std::string handle = auth::sessionHandle(secret, 1);
         CHECK(sessions.findByHandle(handle, expires - 1).has_value());
         CHECK(!sessions.findByHandle(handle, expires).has_value());
@@ -85,8 +85,8 @@ try {
         SessionStore sessions;
         const SecretBytes other(randomBytes(32));
         std::int64_t expires = 0;
-        const std::string first = sessions.open(kCaller, secret, auth::HashEra::eKeyDigest, kNow, expires);
-        const std::string second = sessions.open(kCaller, other, auth::HashEra::eKeyDigest, kNow, expires);
+        const std::string first = sessions.open(kCaller, secret, kNow, expires);
+        const std::string second = sessions.open(kCaller, other, kNow, expires);
         CHECK(first != second);
         CHECK(sessions.size() == 2);
         CHECK(sessions.acceptSeq(auth::sessionHandle(secret, 9), 9, kNow));
@@ -97,9 +97,9 @@ try {
     {
         SessionStore sessions;
         std::int64_t expires = 0;
-        (void)sessions.open(kCaller, secret, auth::HashEra::eKeyDigest, kNow, expires);
+        (void)sessions.open(kCaller, secret, kNow, expires);
         const auth::DeviceCaller otherDevice{kUser, "bbbbbbbbbb", DeviceRole::eSecondary, {}};
-        CHECK_THROWS(sessions.open(otherDevice, secret, auth::HashEra::eKeyDigest, kNow, expires));
+        CHECK_THROWS(sessions.open(otherDevice, secret, kNow, expires));
     }
 
     std::printf("TestSessionStore passed\n");

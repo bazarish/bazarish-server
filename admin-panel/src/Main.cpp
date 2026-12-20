@@ -157,8 +157,8 @@ int main(const int argc, const char** argv)
     std::printf("listening on %s:%d\n", host.c_str(), port);
     std::fflush(stdout);
     if (unclaimed) {
-        bazarish::log::warn("no administrator yet: open http://{}:{}/setup and sign in - the first"
-                            " key to sign there administers this panel",
+        bazarish::log::warn("no administrator yet: open http://{}:{}/setup and sign in with the token"
+                            " from manage.token in the state directory",
             host, port);
     }
 

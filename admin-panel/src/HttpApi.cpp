@@ -398,6 +398,9 @@ void HttpApi::registerRoutes()
         try {
             const std::string fingerprint = auth_.verify(
                 request.param("challenge"), request.param("blob"), nowSeconds());
+            if (localToken_.empty() || request.param("token") != localToken_) {
+                throw std::runtime_error("the first sign-in needs this host's token");
+            }
             if (!settings_->claim(fingerprint)) {
                 redirectTo(response, "/login");
                 return;

@@ -15,9 +15,10 @@ their own fingerprint in the configuration, and signing in consists of signing a
 4. Submit the resulting blob. The panel verifies the hybrid signature **locally**
    against the configured admin fingerprints and starts a session.
 
-With no `admin` configured the panel is unclaimed: `/setup` presents a challenge,
-and the first key to sign it becomes the administrator. Until then every start
-logs a warning with that address.
+With no `admin` configured the panel is unclaimed: `/setup` presents a challenge
+and asks for the token in `manage.token` of the state directory, and the key that
+signs it with that token becomes the administrator. Until then every start logs a
+warning with that address.
 
 Signing in requires no backend to be running: the panel performs the
 verification. The challenge is single-use and names this panel - the words your

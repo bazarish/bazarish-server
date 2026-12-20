@@ -74,7 +74,7 @@ struct Panel {
     }
 };
 
-std::string signIn(const int port, const Identity& admin, const std::string& path = "/login")
+http::ClientResponse postedSignIn(const int port, const Identity& admin, const std::string& path, const std::string& extra)
 {
     http::ClientRequest page;
     page.method = "GET";
@@ -91,8 +91,13 @@ std::string signIn(const int port, const Identity& admin, const std::string& pat
     login.contentType = "application/x-www-form-urlencoded";
     login.body = "challenge=" + bazarish::percentEncode(challenge) + "&blob="
         + bazarish::percentEncode(service::signLoginBlob(
-            admin, static_cast<std::int64_t>(std::time(nullptr)), challenge));
-    const http::ClientResponse answered = http::request("127.0.0.1", port, login, {});
+            admin, static_cast<std::int64_t>(std::time(nullptr)), challenge)) + extra;
+    return http::request("127.0.0.1", port, login, {});
+}
+
+std::string signIn(const int port, const Identity& admin, const std::string& path = "/login", const std::string& extra = {})
+{
+    const http::ClientResponse answered = postedSignIn(port, admin, path, extra);
     CHECK(answered.status == 303);
     for (const auto& [name, value] : answered.headers) {
         std::string lower = name;
@@ -401,12 +406,19 @@ try {
         { std::ofstream(unclaimedPath) << "{}\n"; }
         Config unclaimed = initial;
         unclaimed.admins.clear();
+        unclaimed.stateDir = (root / "unclaimed-state").string();
+        std::filesystem::create_directories(unclaimed.stateDir);
         const auto fresh = std::make_shared<PanelSettings>(unclaimedPath, unclaimed);
         HttpApi claimed(fresh, panelIdentity, panelKeys, options);
         const int port = claimed.bind("127.0.0.1", 0);
         CHECK(port > 0);
         std::thread claimedThread([&claimed]() { claimed.wait(); });
-        CHECK(!signIn(port, admin, "/setup").empty());
+        CHECK(postedSignIn(port, admin, "/setup", {}).status == 401);
+        CHECK(postedSignIn(port, admin, "/setup", "&token=wrong").status == 401);
+        CHECK(fresh->get().admins.empty());
+        std::string token;
+        std::getline(std::ifstream(std::filesystem::path(unclaimed.stateDir) / "manage.token"), token);
+        CHECK(!signIn(port, admin, "/setup", "&token=" + bazarish::percentEncode(token)).empty());
         CHECK(fresh->get().admins == std::vector<std::string>{admin.fingerprint()});
         {
             const std::lock_guard<std::mutex> lock(guard);

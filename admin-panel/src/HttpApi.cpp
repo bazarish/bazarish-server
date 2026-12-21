@@ -214,22 +214,6 @@ http::Response refusal(const int status, const std::string& message)
     return response;
 }
 
-std::string humanizeUptime(const std::int64_t seconds)
-{
-    using bazarish::kSecondsPerDay;
-    using bazarish::kSecondsPerHour;
-    using bazarish::kSecondsPerMinute;
-    if (seconds >= kSecondsPerDay) {
-        return std::to_string(seconds / kSecondsPerDay) + "d "
-            + std::to_string((seconds % kSecondsPerDay) / kSecondsPerHour) + "h";
-    }
-    if (seconds >= kSecondsPerHour) {
-        return std::to_string(seconds / kSecondsPerHour) + "h "
-            + std::to_string((seconds % kSecondsPerHour) / kSecondsPerMinute) + "m";
-    }
-    return std::to_string(seconds / kSecondsPerMinute) + "m";
-}
-
 }  // namespace
 
 namespace bazarish::admin {
@@ -601,7 +585,7 @@ void HttpApi::registerApi(http::Server& server, const Admit& admit)
                 {"error", health.error},
                 {"latencyMs", health.latencyMs},
                 {"version", health.version},
-                {"uptime", humanizeUptime(health.uptime)},
+                {"uptimeSeconds", health.uptime},
                 {"ramBytes", health.ramBytes},
                 {"ramPeakBytes", health.ramPeakBytes},
                 {"requestsLastMinute", health.requestsLastMinute},

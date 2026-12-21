@@ -152,7 +152,7 @@
         facts.appendChild(fact(N_("address"), service.url));
         if (service.up) {
             facts.appendChild(fact(N_("version"), service.version || "-"));
-            facts.appendChild(fact(N_("uptime"), service.uptime));
+            facts.appendChild(fact(N_("uptime"), uptimeText(service.uptimeSeconds)));
             facts.appendChild(fact(N_("memory"), t("%1 / %2 peak",
                 humanBytes(service.ramBytes), humanBytes(service.ramPeakBytes))));
             if (service.kind === "facade") {

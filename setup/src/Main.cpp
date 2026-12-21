@@ -276,7 +276,13 @@ int dispatch(const std::vector<std::string>& args)
     }
     if (command == "invite" && args.size() == 1) {
         const std::optional<setup::Kind> waiting = unclaimed(layout);
-        return waiting.has_value() ? inviteOf(layout, *waiting) : 0;
+        if (!waiting.has_value()) {
+            std::printf(setup::installed(layout, setup::Kind::eAdminPanel)
+                    ? "The panel has an administrator. Another one: bazarish-setup panel-invite\n"
+                    : "Nothing here waits for an administrator\n");
+            return 0;
+        }
+        return inviteOf(layout, *waiting);
     }
     if (command == "panel-invite" && args.size() == 1) {
         return inviteOf(layout, setup::Kind::eAdminPanel);

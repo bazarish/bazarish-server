@@ -19,7 +19,7 @@ constexpr std::size_t kMaxSessions = 16384;
 }  // namespace
 
 std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretBytes& secret,
-    const std::int64_t now, std::int64_t& outExpiresUnix)
+    const std::int64_t now, std::int64_t& outExpiresUnix, const Standing standing)
 {
     const std::string id = auth::sessionIdOf(secret);
     const std::int64_t span
@@ -33,6 +33,7 @@ std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretByt
     session.key = auth::deriveSessionKey(secret, id);
     session.secret = secret;
     session.expiresUnix = now + auth::kSessionMinLifetimeSeconds + jitter;
+    session.standing = standing;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto found = sessions_.find(id);
@@ -45,7 +46,9 @@ std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretByt
             return id;
         }
         sweepLocked(now);
-        if (sessions_.size() >= kMaxSessions) {
+        if (standing == Standing::eStranger) {
+            makeRoomForStrangerLocked();
+        } else if (sessions_.size() >= kMaxSessions) {
             throw std::runtime_error("this server holds as many sessions as it may");
         }
         const auto sameDevice = std::count_if(sessions_.begin(), sessions_.end(), [&caller](const auto& held) {
@@ -59,6 +62,26 @@ std::string SessionStore::open(const auth::DeviceCaller& caller, const SecretByt
     }
     outExpiresUnix = session.expiresUnix;
     return id;
+}
+
+void SessionStore::makeRoomForStrangerLocked()
+{
+    std::size_t strangers = 0;
+    auto oldest = sessions_.end();
+    for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
+        if (it->second.standing != Standing::eStranger) {
+            continue;
+        }
+        ++strangers;
+        if (oldest == sessions_.end() || it->second.expiresUnix < oldest->second.expiresUnix) {
+            oldest = it;
+        }
+    }
+    if (strangers < kMaxStrangerSessions) {
+        return;
+    }
+    forgetHandlesLocked(oldest->second);
+    sessions_.erase(oldest);
 }
 
 void SessionStore::indexHandlesLocked(const Session& session)

@@ -7,6 +7,7 @@
 #include <bazarish/Crypto.hpp>
 #include <bazarish/HttpServer.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,7 +25,9 @@ struct Caller {
 
 class TunnelFace {
 public:
-    TunnelFace(std::shared_ptr<Key> sealingKey, std::string serverFingerprint);
+    using Admits = std::function<bool(const auth::DeviceCaller& caller)>;
+
+    TunnelFace(std::shared_ptr<Key> sealingKey, std::string serverFingerprint, Admits admits);
 
     void serve(const http::Request& request, http::Server& routes, http::Responder respond);
 
@@ -33,6 +36,7 @@ public:
 private:
     const std::shared_ptr<Key> sealingKey_;
     const std::string serverFingerprint_;
+    const Admits admits_;
     SessionStore sessions_;
     auth::ReplayCache replays_;
 };

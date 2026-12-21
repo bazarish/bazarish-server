@@ -283,12 +283,19 @@ AccountApi::AccountApi(
     , options_(options)
     , approvalGate_(std::make_shared<server::EventGate>(server::EventGate::Missed::eDropped))
     , startedAt_(nowSeconds())
-    , tunnel_(options_.sealingKey, options_.serverFingerprint)
+    , tunnel_(options_.sealingKey, options_.serverFingerprint,
+          [this](const auth::DeviceCaller& caller) { return admitsTunnel(caller); })
 {
     if (!options_.pushes) {
         throw std::invalid_argument("the server service tells its messaging server of every quota and card");
     }
     grants_.watch([gate = approvalGate_](const std::string& user) { gate->notify(user); });
+}
+
+bool AccountApi::admitsTunnel(const auth::DeviceCaller& caller)
+{
+    return grants_.peekSubscription(caller.user).has_value()
+        || store_.getAccount(caller.user).has_value();
 }
 
 http::Response AccountApi::approvalStatus(const std::string& user)

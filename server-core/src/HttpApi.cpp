@@ -130,7 +130,8 @@ HttpApi::HttpApi(DiskStorage& storage, EventGate& eventGate, const HttpApiOption
     , eventGate_(eventGate)
     , overviewGate_(std::make_shared<EventGate>(EventGate::Missed::eDropped))
     , options_(options)
-    , tunnel_(options_.sealingKey, options_.fingerprint)
+    , tunnel_(options_.sealingKey, options_.fingerprint,
+          [this](const auth::DeviceCaller& caller) { return admitsTunnel(caller); })
     , startedAt_(nowSeconds())
 {
     if (!options_.accountRevocation || !options_.accountCard) {
@@ -176,6 +177,12 @@ nlohmann::json HttpApi::overviewOf(const std::string& user, const std::string& d
     const std::string shown = overview.dump();
     overview[kVersionField] = toHex(keyDigest(Bytes(shown.begin(), shown.end())));
     return overview;
+}
+
+bool HttpApi::admitsTunnel(const auth::DeviceCaller& caller) const
+{
+    const std::optional<Revocation> revocation = options_.accountRevocation(caller.user);
+    return revocation.has_value() && !revocation->revokes(caller.device);
 }
 
 std::optional<bazarish::http::Response> HttpApi::admitted(
@@ -591,11 +598,15 @@ void HttpApi::setupRoutes()
                 return errorResponse(400, ErrorCode::eRequestFailed,
                     "the sealing key is not the one this device's certificate names");
             }
-            if (store.registerClient(caller.user, caller.device, install, caller.certDer, sealing,
-                    nowSeconds())
-                == DiskStorage::RegisterResult::eTaken) {
+            const DiskStorage::RegisterResult registration = store.registerClient(
+                caller.user, caller.device, install, caller.certDer, sealing, nowSeconds());
+            if (registration == DiskStorage::RegisterResult::eTaken) {
                 return errorResponse(409, ErrorCode::eDeviceTaken,
                     "this device is registered from another copy of its keys");
+            }
+            if (registration == DiskStorage::RegisterResult::eFull) {
+                return errorResponse(507, ErrorCode::eStorageFull,
+                    "this account has as many devices registered as a server keeps");
             }
             return jsonResponse({{"ok", true}});
         }));

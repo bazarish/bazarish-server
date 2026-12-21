@@ -31,6 +31,7 @@ FrontSpec frontSpecFrom(const nlohmann::json& body, FrontRole role);
 nlohmann::json frontSpecJson(const FrontSpec& spec);
 
 bool isIpLiteral(const std::string& name);
+bool isGatewayBasePath(const std::string& path);
 bool isDnsName(const std::string& name);
 bool isIpv6Literal(const std::string& name);
 int frontStandardPort(FrontTls tls);

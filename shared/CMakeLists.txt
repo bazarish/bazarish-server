@@ -12,6 +12,7 @@ add_library(bazarish_server_shared STATIC
     OpsClient.cpp
     OpsGate.cpp
     OpsSettings.cpp
+    PeerSlots.cpp
     RateLimiter.cpp
     Restart.cpp
     ServiceReady.cpp
@@ -56,3 +57,4 @@ bazarish_server_test(TestLogRing bazarish_server_shared TestLogRing.cpp)
 bazarish_server_test(TestLogFeed bazarish_server_shared TestLogFeed.cpp)
 bazarish_server_test(TestStateIdentity bazarish_server_shared TestStateIdentity.cpp)
 bazarish_server_test(TestServiceReady bazarish_server_shared TestServiceReady.cpp)
+bazarish_server_test(TestPeerSlots bazarish_server_shared TestPeerSlots.cpp)

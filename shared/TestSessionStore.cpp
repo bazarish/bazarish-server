@@ -53,6 +53,20 @@ try {
         SessionStore sessions;
         std::int64_t expires = 0;
         (void)sessions.open(kCaller, secret, kNow, expires);
+        for (std::size_t i = 0; i <= kMaxStrangerSessions; ++i) {
+            const auth::DeviceCaller stranger{
+                std::string(52, 'b'), "stranger" + std::to_string(i), DeviceRole::ePrimary, {}};
+            (void)sessions.open(stranger, SecretBytes(randomBytes(32)), kNow, expires,
+                SessionStore::Standing::eStranger);
+        }
+        CHECK(sessions.size() == kMaxStrangerSessions + 1);
+        CHECK(sessions.findByHandle(auth::sessionHandle(secret, 1), kNow).has_value());
+    }
+
+    {
+        SessionStore sessions;
+        std::int64_t expires = 0;
+        (void)sessions.open(kCaller, secret, kNow, expires);
 
         const std::string handle5 = auth::sessionHandle(secret, 5);
         CHECK(sessions.acceptSeq(handle5, 5, kNow));

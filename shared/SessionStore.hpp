@@ -13,8 +13,12 @@
 
 namespace bazarish::server {
 
+inline constexpr std::size_t kMaxStrangerSessions = 1024;
+
 class SessionStore {
 public:
+    enum class Standing { eKnown, eStranger };
+
     struct Session {
         std::string id;
         auth::DeviceCaller caller;
@@ -23,10 +27,11 @@ public:
         SecretBytes tunnelKey;
         std::int64_t expiresUnix = 0;
         std::uint64_t lastSeq = 0;
+        Standing standing = Standing::eKnown;
     };
 
     std::string open(const auth::DeviceCaller& caller, const SecretBytes& secret, std::int64_t now,
-        std::int64_t& outExpiresUnix);
+        std::int64_t& outExpiresUnix, Standing standing = Standing::eKnown);
 
     std::optional<Session> findByHandle(const std::string& handle, std::int64_t now);
 
@@ -40,6 +45,7 @@ private:
     void indexHandlesLocked(const Session& session);
     void forgetHandlesLocked(const Session& session);
     void sweepLocked(std::int64_t now);
+    void makeRoomForStrangerLocked();
 
     mutable std::mutex mutex_;
     std::map<std::string, Session> sessions_;

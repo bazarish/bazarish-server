@@ -92,6 +92,7 @@ private:
     nlohmann::json overviewOf(const std::string& user, const std::string& device);
     std::optional<bazarish::http::Response> admitted(
         const bazarish::http::Request& request, Caller& caller);
+    bool admitsTunnel(const auth::DeviceCaller& caller) const;
 
     void setupRoutes();
     void setupOpsRoutes();

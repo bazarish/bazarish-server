@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
+#include <string_view>
 
 namespace bazarish::server {
 
@@ -19,6 +20,7 @@ constexpr int kMaxPort = 65535;
 constexpr int kAcmeChallengePort = 80;
 constexpr char kHttpsScheme[] = "https://";
 constexpr char kHttpScheme[] = "http://";
+constexpr std::string_view kBasePathDigits = "0123456789abcdef";
 
 constexpr char kTlsNone[] = "none";
 constexpr char kTlsSelfSigned[] = "selfsigned";
@@ -76,6 +78,12 @@ std::string bracketed(const std::string& host)
 }
 
 }  // namespace
+
+bool isGatewayBasePath(const std::string& path)
+{
+    return path.size() > 1 && path.front() == '/'
+        && path.find_first_not_of(kBasePathDigits, 1) == std::string::npos;
+}
 
 bool isIpLiteral(const std::string& name)
 {

@@ -87,6 +87,7 @@ private:
     nlohmann::json userRecord(
         const std::string& user, const std::optional<GrantStore::Approval>& approval);
     bazarish::http::Response approvalStatus(const std::string& user);
+    bool admitsTunnel(const auth::DeviceCaller& caller);
 
     void setupRoutes();
     void setupOpsRoutes();

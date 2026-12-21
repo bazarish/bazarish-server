@@ -42,12 +42,17 @@ bool namesTunnel(const std::string& path)
 
 }  // namespace
 
-TunnelFace::TunnelFace(std::shared_ptr<Key> sealingKey, std::string serverFingerprint)
+TunnelFace::TunnelFace(
+    std::shared_ptr<Key> sealingKey, std::string serverFingerprint, Admits admits)
     : sealingKey_(std::move(sealingKey))
     , serverFingerprint_(std::move(serverFingerprint))
+    , admits_(std::move(admits))
 {
     if (serverFingerprint_.empty()) {
         throw std::invalid_argument("a tunnel answers for a server named by its fingerprint");
+    }
+    if (!admits_) {
+        throw std::invalid_argument("a tunnel tells the accounts its server serves from strangers");
     }
 }
 
@@ -75,8 +80,12 @@ void TunnelFace::serve(
             const auth::DeviceCaller caller = auth::verifyDeviceRequest(hello.signature,
                 nowSeconds(), tunnel::kHelloMethod, tunnel::kHelloPath,
                 tunnel::helloSigned(hello.secret, serverFingerprint_).bytes(), replays_);
+            const SessionStore::Standing standing = admits_(caller)
+                ? SessionStore::Standing::eKnown
+                : SessionStore::Standing::eStranger;
             std::int64_t expiresUnix = 0;
-            const std::string id = sessions_.open(caller, hello.secret, nowSeconds(), expiresUnix);
+            const std::string id
+                = sessions_.open(caller, hello.secret, nowSeconds(), expiresUnix, standing);
             sessions_.setTunnelKey(id, tunnel::deriveTunnelKey(hello.secret, id));
             sealed(tunnel::sealWelcome({expiresUnix}, Key::fromPublicDer(hello.replyKeyDer)));
         } catch (const std::exception& error) {

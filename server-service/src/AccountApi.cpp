@@ -6,6 +6,7 @@
 #include <Health.hpp>
 #include <LoginRelay.hpp>
 #include <OpsGate.hpp>
+#include <ServicePorts.hpp>
 
 #include "AccountRemoval.hpp"
 #include "IdleSweep.hpp"
@@ -241,6 +242,10 @@ void editSettings(const nlohmann::json& body, bazarish::service::NodeSettings::V
     bazarish::readEndpointInto(body, "listen", values.listenHost, values.listenPort);
     bazarish::readEndpointInto(
         body, "portalListen", values.portalListenHost, values.portalListenPort);
+    if (values.portalListenPort == 0 && !values.loginConsumer.place.empty()) {
+        values.portalListenHost = bazarish::ports::kLoopback;
+        values.portalListenPort = bazarish::ports::kPortalPort;
+    }
     bazarish::readEndpointInto(body, "messaging", values.messagingHost, values.messagingPort);
     if (body.contains("idleDeleteDays")) {
         values.idleDeleteDays = body.at("idleDeleteDays").get<std::int64_t>();

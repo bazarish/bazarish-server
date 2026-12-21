@@ -6,6 +6,7 @@
 #include "SubscriptionStore.hpp"
 
 #include <LoginRelay.hpp>
+#include <ServicePorts.hpp>
 #include <bazarish/Auth.hpp>
 #include <bazarish/Certificates.hpp>
 #include <bazarish/Clock.hpp>
@@ -317,6 +318,8 @@ try {
         const std::vector<std::string> bothPlaces
             = {"https://alpha.example", "http://alpha.b32.i2p"};
         CHECK(settings->get().loginConsumer.place == bothPlaces);
+        CHECK(settings->get().portalListenHost == bazarish::ports::kLoopback);
+        CHECK(settings->get().portalListenPort == bazarish::ports::kPortalPort);
 
         std::ifstream written(configPath);
         const nlohmann::json onDisk = nlohmann::json::parse(written);

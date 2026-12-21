@@ -1241,18 +1241,18 @@
                     var fields = { name: N_("name"), place: N_("addresses"), role: N_("role") };
                     throw new Error(t("A sign-in challenge needs its %1", t(fields[missing[0]])));
                 }
-                return {
-                    method: "PUT", path: "/api/settings",
-                    body: {
-                        loginConsumer: signer,
-                        portalLinks: links.addresses(),
-                        reseeds: links.reseeds(),
-                        portalListen: {
-                            host: listen.host.value.trim(),
-                            port: portRead(listen.port, N_("The portal"))
-                        }
-                    }
+                var body = {
+                    loginConsumer: signer,
+                    portalLinks: links.addresses(),
+                    reseeds: links.reseeds()
                 };
+                if (listen.host.value.trim() !== "" || listen.port.value.trim() !== "") {
+                    body.portalListen = {
+                        host: listen.host.value.trim(),
+                        port: portRead(listen.port, N_("The portal"))
+                    };
+                }
+                return { method: "PUT", path: "/api/settings", body: body };
             });
         restartButton(footer, { kind: "server-service" });
     }

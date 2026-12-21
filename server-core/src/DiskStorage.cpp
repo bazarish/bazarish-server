@@ -193,6 +193,9 @@ DiskStorage::RegisterResult DiskStorage::registerClient(const std::string& user,
     if (fs::exists(entry) && readJsonFile(entry).contains(kDepartureField)) {
         return RegisterResult::eTaken;
     }
+    if (listDirectoryNames(clients).size() >= kMaxKnownDevices) {
+        return RegisterResult::eFull;
+    }
     createDirectoryDurably(devices);
     createDirectoryDurably(clients);
     writeFileAtomic(entry,
@@ -455,7 +458,7 @@ DiskStorage::PutResult DiskStorage::putLocked(const std::string& user, const std
     if (heldLimit.has_value() && countHeldLocked(user, deliveryClass) >= *heldLimit) {
         return PutResult::eClassFull;
     }
-    if (usageLocked(user) + data.size() > quotaBytes) {
+    if (chargedLocked(user) + data.size() > quotaBytes) {
         return PutResult::eQuotaExceeded;
     }
 
@@ -736,6 +739,18 @@ std::uint64_t DiskStorage::userQuota(const std::string& user, const std::uint64_
         return fallback;
     }
     return static_cast<std::uint64_t>(std::stoull(readFileText(path)));
+}
+
+std::uint64_t DiskStorage::chargedBytes(const std::string& user)
+{
+    requireFingerprint(user);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return chargedLocked(user);
+}
+
+std::uint64_t DiskStorage::chargedLocked(const std::string& user) const
+{
+    return usageLocked(user) + kSeenMarkerBytes * listDirectoryNames(userDir(user) / "seen").size();
 }
 
 std::uint64_t DiskStorage::usageLocked(const std::string& user) const

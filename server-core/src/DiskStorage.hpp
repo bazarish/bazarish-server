@@ -17,6 +17,7 @@ namespace bazarish::server {
 
 // What a mailbox may hold until its server service grants a quota of its own.
 inline constexpr std::uint64_t kDefaultQuotaBytes = 50 * 1024 * 1024;
+inline constexpr std::uint64_t kSeenMarkerBytes = 64;
 
 class DiskStorage {
 public:
@@ -39,6 +40,7 @@ public:
         eRegistered,
         // The device is registered from another copy of its keys.
         eTaken,
+        eFull,
     };
 
     struct DeviceEntry {
@@ -108,6 +110,7 @@ public:
     // UTC seconds: seen markers before the first go; items stored and devices silent before the second.
     void purgeExpired(std::int64_t receivedBefore, std::int64_t storedBefore);
     std::uint64_t usage(const std::string& user);
+    std::uint64_t chargedBytes(const std::string& user);
     void setUserQuota(const std::string& user, std::uint64_t quotaBytes);
     std::uint64_t userQuota(const std::string& user, std::uint64_t fallback);
 
@@ -120,6 +123,7 @@ private:
 
     std::filesystem::path userDir(const std::string& user) const;
     std::uint64_t usageLocked(const std::string& user) const;
+    std::uint64_t chargedLocked(const std::string& user) const;
     std::size_t countHeldLocked(const std::string& user, const std::string& deliveryClass);
     void removeItem(const std::string& user, const std::string& blobId);
     void tellChanged(const std::string& user) const;

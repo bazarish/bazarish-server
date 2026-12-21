@@ -16,6 +16,7 @@
 #include <chrono>
 #include <exception>
 #include <iterator>
+#include <optional>
 #include <utility>
 
 namespace bazarish::facade {
@@ -26,6 +27,7 @@ constexpr int kAcceptTimeoutSeconds = 30;
 // Endpoint::waitReady takes a bound; the wait for a lease set has none.
 constexpr std::chrono::seconds kReadyWaitSlice{60};
 constexpr std::size_t kMaxRelaysInFlight = 256;
+constexpr std::size_t kMaxRelaysPerPeer = 16;
 
 int connectLocal(const std::string& host, const int port)
 {
@@ -49,6 +51,7 @@ int connectLocal(const std::string& host, const int port)
 I2pFront::I2pFront(Options options, bazarish::i2p::Keys keys)
     : options_(std::move(options))
     , keys_(std::move(keys))
+    , peers_(kMaxRelaysPerPeer)
 {
 }
 
@@ -174,11 +177,21 @@ void I2pFront::acceptLoop()
             stream->close();
             continue;
         }
+        std::optional<bazarish::server::PeerSlots::Held> slot = peers_.take(peer);
+        if (!slot.has_value()) {
+            bazarish::log::debug("i2p front: one peer already holds {} relays; refusing one",
+                kMaxRelaysPerPeer);
+            if (::close(fd) != 0) {
+                bazarish::log::warn("i2p front: closing a refused relay's socket failed");
+            }
+            stream->close();
+            continue;
+        }
         const std::shared_ptr<bazarish::i2p::Stream> held = std::move(stream);
         const std::shared_ptr<std::atomic<bool>> finished
             = std::make_shared<std::atomic<bool>>(false);
         const std::lock_guard<std::mutex> lock(relaysMutex_);
-        relays_.push_back(Relay{std::thread([held, fd, finished]() {
+        relays_.push_back(Relay{std::thread([held, fd, finished, slot = std::move(*slot)]() {
                                     relay(*held, fd);
                                     finished->store(true);
                                 }),

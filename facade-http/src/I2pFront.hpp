@@ -1,6 +1,8 @@
 // Bazarish project (c) 2026
 #pragma once
 
+#include <PeerSlots.hpp>
+
 #include <bazarish/I2p.hpp>
 
 #include <atomic>
@@ -56,6 +58,7 @@ private:
     std::thread acceptThread_;
     std::thread readyThread_;
     std::atomic<bool> running_{false};
+    bazarish::server::PeerSlots peers_;
     std::mutex relaysMutex_;
     std::list<Relay> relays_;
 };

@@ -17,8 +17,6 @@ namespace bazarish::server {
 
 namespace {
 
-constexpr std::size_t kRefusedPassPrefixChars = 12;
-
 constexpr const char* kContactsWaitingRefusal
     = "this address has too many contact requests waiting - try again later";
 
@@ -96,10 +94,8 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
                 "contact request exceeds " + std::to_string(kMaxContactRequestBytes) + " bytes");
         }
     } else if (!storage_.hasPass(mailbox, keyDigest(pass))) {
-        bazarish::log::debug("delivery refused: pass {}... unknown for {} on {}, id {}",
-            toHex(pass).substr(0, kRefusedPassPrefixChars), bazarish::log::redact(mailbox),
-            bazarish::log::redact(owner),
-            deliveryId.substr(0, kRefusedPassPrefixChars));
+        bazarish::log::debug("delivery refused: a pass unknown for {} on {}",
+            bazarish::log::redact(mailbox), bazarish::log::redact(owner));
         return fail(ErrorCode::eDeliveryRejected, "delivery rejected");
     }
 
@@ -122,7 +118,7 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
     }
     // A contact request to a mailbox not served here is answered as one to the served mailbox would be.
     if (!servedHere) {
-        if (storage_.usage(owner) + payload.size() > storage_.userQuota(owner, options_.defaultQuotaBytes)) {
+        if (storage_.chargedBytes(owner) + payload.size() > storage_.userQuota(owner, options_.defaultQuotaBytes)) {
             return fail(ErrorCode::eContactRateLimited, kContactsWaitingRefusal);
         }
         storage_.noteSeen(owner, deliveryId, now);

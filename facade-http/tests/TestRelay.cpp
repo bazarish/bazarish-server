@@ -22,6 +22,8 @@ constexpr int kLingerTrials = 9;
 constexpr std::chrono::milliseconds kServerGoneFor{100};
 constexpr std::chrono::milliseconds kServerGoneStep{7};
 constexpr std::chrono::milliseconds kEndsWithin{5};
+constexpr std::chrono::milliseconds kFirstByteDeadline{50};
+constexpr std::chrono::milliseconds kSilenceWatchedFor{2000};
 
 class TalkativeStream {
 public:
@@ -113,6 +115,28 @@ try {
     CHECK(std::chrono::steady_clock::now() - stopping < kQuickerThanDrain);
     CHECK(::close(quiet[0]) == 0);
     CHECK(::close(quiet[1]) == 0);
+
+    {
+        int mute[2] = {-1, -1};
+        CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, mute) == 0);
+        SilentStream speechless;
+        std::atomic<bool> ended{false};
+        std::thread relaying([&speechless, &mute, &ended]() {
+            bazarish::facade::relay(speechless, mute[0], kFirstByteDeadline);
+            ended.store(true);
+        });
+        const auto watchedUntil = std::chrono::steady_clock::now() + kSilenceWatchedFor;
+        while (!ended.load() && std::chrono::steady_clock::now() < watchedUntil) {
+            std::this_thread::sleep_for(kServerGoneStep);
+        }
+        const bool endedAlone = ended.load();
+        speechless.close();
+        CHECK(::shutdown(mute[0], SHUT_RDWR) == 0);
+        relaying.join();
+        CHECK(::close(mute[0]) == 0);
+        CHECK(::close(mute[1]) == 0);
+        CHECK(endedAlone);
+    }
 
     std::vector<std::chrono::steady_clock::duration> lingered;
     for (int trial = 0; trial < kLingerTrials; ++trial) {

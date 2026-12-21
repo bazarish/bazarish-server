@@ -31,6 +31,7 @@ namespace {
 constexpr std::chrono::seconds kReadyWaitSlice{60};
 constexpr int kAcceptTimeoutSeconds = 2;
 constexpr std::size_t kServeWorkers = 3;
+constexpr std::size_t kServeWorkersPerPeer = 2;
 constexpr int kWatchdogTickSeconds = 2;
 constexpr std::chrono::minutes kExpirySweepInterval{10};
 constexpr char kAliveStampFile[] = "alive";
@@ -246,6 +247,11 @@ void PerUserDestinations::bringUp(const std::string& userFp, const std::string& 
     dests_[userFp] = dest;
 }
 
+PerUserDestinations::Destination::Destination()
+    : peers(kServeWorkersPerPeer)
+{
+}
+
 void PerUserDestinations::serveLoop(Destination& destination, const std::string& userFp)
 {
     bazarish::i2p::Endpoint& endpoint = *destination.endpoint;
@@ -265,6 +271,13 @@ void PerUserDestinations::serveLoop(Destination& destination, const std::string&
         if (!destination.running.load()) {
             stream->close();
             return;
+        }
+        const std::optional<PeerSlots::Held> slot = destination.peers.take(peer);
+        if (!slot.has_value()) {
+            bazarish::log::debug("one peer already holds {} streams of the destination of {}",
+                kServeWorkersPerPeer, bazarish::log::redact(userFp));
+            stream->close();
+            continue;
         }
         try {
             std::shared_ptr<Key> serving;

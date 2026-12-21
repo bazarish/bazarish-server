@@ -315,6 +315,37 @@ try {
         == DiskStorage::PutResult::eQuotaExceeded);
 
     {
+        const std::string frank = makeUser(0x5f);
+        constexpr std::size_t kMarkers = 16;
+        for (std::size_t i = 0; i < kMarkers; ++i) {
+            storage.noteSeen(frank, "seen-" + std::to_string(i), kNow);
+        }
+        CHECK(storage.usage(frank) == 0);
+        CHECK(storage.chargedBytes(frank) == kMarkers * kSeenMarkerBytes);
+        CHECK(storage.putBlob(frank, "after", Bytes{1}, "content", kMarkers * kSeenMarkerBytes, kNow)
+            == DiskStorage::PutResult::eQuotaExceeded);
+        CHECK(storage.putBlob(frank, "after", Bytes{1}, "content", kMarkers * kSeenMarkerBytes + 1, kNow)
+            == DiskStorage::PutResult::eStored);
+        CHECK(storage.chargedBytes(frank) == (kMarkers + 1) * kSeenMarkerBytes + 1);
+    }
+
+    {
+        const std::string grace = makeUser(0x6a);
+        for (std::size_t i = 0; i < kMaxKnownDevices; ++i) {
+            CHECK(storage.registerClient(grace, "device" + std::to_string(i), "install", kCert, kSealing,
+                      nowSeconds())
+                == DiskStorage::RegisterResult::eRegistered);
+        }
+        CHECK(storage.registerClient(grace, "one-more", "install", kCert, kSealing, nowSeconds())
+            == DiskStorage::RegisterResult::eFull);
+        CHECK(storage.registerClient(grace, "device0", "install", kCert, kSealing, nowSeconds())
+            == DiskStorage::RegisterResult::eRegistered);
+        storage.unregisterClient(grace, "device0");
+        CHECK(storage.registerClient(grace, "one-more", "install", kCert, kSealing, nowSeconds())
+            == DiskStorage::RegisterResult::eRegistered);
+    }
+
+    {
         const std::string erin = makeUser(0x77);
         std::vector<std::thread> racers;
         for (std::size_t i = 0; i < kRacers; ++i) {

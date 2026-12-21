@@ -7,6 +7,7 @@
 #include <bazarish/Bytes.hpp>
 #include <bazarish/Clock.hpp>
 #include <bazarish/I2p.hpp>
+#include <PeerSlots.hpp>
 #include <Restart.hpp>
 #include <TlsPipe.hpp>
 
@@ -92,7 +93,10 @@ public:
 
 private:
     struct Destination {
+        Destination();
+
         std::atomic<bool> running{true};
+        PeerSlots peers;
         std::vector<std::thread> workers;
         std::string transientB64;
         std::int64_t expiresUnix = 0;

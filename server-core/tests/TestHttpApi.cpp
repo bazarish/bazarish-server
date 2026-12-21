@@ -37,6 +37,7 @@
 #include <set>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -76,6 +77,7 @@ Bytes sealEnvelope(const Key& serverSealingPublic, const std::string& mailbox,
 }  // namespace
 
 constexpr std::int64_t kNow = 1780000000;
+constexpr std::size_t kPassHexProbeChars = 8;
 constexpr std::size_t kHeavyPayloadBytes = 64 * 1024;
 
 int main()
@@ -349,6 +351,33 @@ try {
     }
 
     {
+        const Bytes strangersPass = deliveryPass(aliceSecret, std::string(52, 's'));
+        std::mutex linesMutex;
+        std::vector<std::string> lines;
+        const bazarish::log::Level levelBefore = bazarish::log::level();
+        bazarish::log::setLevel(bazarish::log::Level::eDebug);
+        bazarish::log::setTap([&linesMutex, &lines](bazarish::log::Level, std::string_view,
+                                  std::string_view message) {
+            const std::lock_guard<std::mutex> lock(linesMutex);
+            lines.emplace_back(message);
+        });
+        const Bytes unknownPass
+            = sealEnvelope(sealingPublic, alice.fingerprint(), "msg-stranger", strangersPass, payload);
+        const bool delivered
+            = engine.deliver(unknownPass, payload, kNow, engineSealing, alice.fingerprint(), {})
+                  .delivered;
+        bazarish::log::setTap({});
+        bazarish::log::setLevel(levelBefore);
+        CHECK(!delivered);
+        const std::string passProbe = toHex(strangersPass).substr(0, kPassHexProbeChars);
+        const std::lock_guard<std::mutex> lock(linesMutex);
+        CHECK(!lines.empty());
+        for (const std::string& line : lines) {
+            CHECK(line.find(passProbe) == std::string::npos);
+        }
+    }
+
+    {
         const http::ClientResponse pending = call(port, "GET", "/v1/messaging/pending",
             makeHeaders(aliceDev, "GET", "/v1/messaging/pending", ""));
         CHECK(pending.status == 200);
@@ -436,9 +465,11 @@ try {
     {
         const Bytes half(kMaxFetchBytes / 2 + 1, 'f');
         const std::uint64_t quotaBytes = storage.userQuota(alice.fingerprint(), 1024);
-        storage.setUserQuota(alice.fingerprint(), half.size() * 2);
+        const std::uint64_t room
+            = storage.chargedBytes(alice.fingerprint()) + (half.size() + kSeenMarkerBytes) * 2;
+        storage.setUserQuota(alice.fingerprint(), room);
         for (const char* const id : {"big-a", "big-b"}) {
-            CHECK(storage.putBlob(alice.fingerprint(), id, half, "content", half.size() * 2, kNow)
+            CHECK(storage.putBlob(alice.fingerprint(), id, half, "content", room, kNow)
                 == DiskStorage::PutResult::eStored);
         }
         const auto fetch = [port, &alice, &aliceDev](const nlohmann::json& ids) {

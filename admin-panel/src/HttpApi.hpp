@@ -84,7 +84,9 @@ private:
     std::optional<ServiceEntry> logSource(const bazarish::http::Request& request) const;
     bool sessionAdmin(const std::string& token);
     std::string loginFacade(const ServiceEntry& node);
-    std::string loginForm(const std::string& error, bazarish::http::Response& response);
+    enum class SignInCode { eOffered, eShown };
+    std::string loginForm(const std::string& error, bazarish::http::Response& response,
+        SignInCode code = SignInCode::eOffered);
 
     void proxyToNode(bazarish::http::Response& response, const std::string& method,
         const std::string& path, const std::string& body);

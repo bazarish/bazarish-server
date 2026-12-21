@@ -41,6 +41,7 @@ using bazarish::server::redirectTo;
 using bazarish::server::sendHtml;
 using bazarish::server::sendJson;
 using bazarish::server::setCookie;
+using bazarish::server::signInOffer;
 using bazarish::server::signInScan;
 
 namespace {
@@ -232,6 +233,12 @@ void PortalApi::setupWebRoutes()
         sendHtml(response, homePage(request, sessionUser(request), std::string(), response));
     }));
 
+    http_->post("/login/scan", filled([this, sessionUser](
+                                   const http::Request& request, http::Response& response) {
+        sendHtml(response,
+            homePage(request, sessionUser(request), std::string(), response, SignInCode::eShown));
+    }));
+
     http_->post("/login", filled([this](const http::Request& request, http::Response& response) {
         try {
             const std::string userId = signedIn(login_.verify(request.param("challenge"),
@@ -357,7 +364,8 @@ std::map<std::string, std::string> PortalApi::accountValues(const std::string& u
     return shown;
 }
 
-std::string PortalApi::signInPanel(const std::string& error, http::Response& response)
+std::string PortalApi::signInPanel(
+    const std::string& error, http::Response& response, const SignInCode code)
 {
     const std::int64_t now = nowSeconds();
     const std::vector<std::string> facades = settings().facades;
@@ -372,6 +380,9 @@ std::string PortalApi::signInPanel(const std::string& error, http::Response& res
     if (facades.empty() || !isB32I2pHost(facades.front())) {
         return withScan(std::string());
     }
+    if (code == SignInCode::eOffered) {
+        return withScan(signInOffer(assets_));
+    }
     const std::string& facade = facades.front();
     const std::string challenge = login_.issue(now, loginrelay::callbackUrl(facade));
     const std::string token = newSignInToken();
@@ -384,10 +395,10 @@ std::string PortalApi::signInPanel(const std::string& error, http::Response& res
 }
 
 std::string PortalApi::homePage(const http::Request& request, const std::string& user,
-    const std::string& error, http::Response& response)
+    const std::string& error, http::Response& response, const SignInCode code)
 {
     if (user.empty()) {
-        return page(request, "{{t.signin.action}}", std::string(), signInPanel(error, response));
+        return page(request, "{{t.signin.action}}", std::string(), signInPanel(error, response, code));
     }
 
     const std::string session

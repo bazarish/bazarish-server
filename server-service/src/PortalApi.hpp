@@ -60,11 +60,15 @@ private:
     std::int64_t reseedFetchedAt_ = 0;
     bool reseedFetching_ = false;
 
+    enum class SignInCode { eOffered, eShown };
+
     void setupWebRoutes();
     std::string signedIn(const std::string& user);
     std::string homePage(const bazarish::http::Request& request, const std::string& user,
-        const std::string& error, bazarish::http::Response& response);
-    std::string signInPanel(const std::string& error, bazarish::http::Response& response);
+        const std::string& error, bazarish::http::Response& response,
+        SignInCode code = SignInCode::eOffered);
+    std::string signInPanel(
+        const std::string& error, bazarish::http::Response& response, SignInCode code);
     std::string language(const bazarish::http::Request& request) const;
     std::string languageSwitch(const std::string& lang, const std::string& here) const;
     std::string page(const bazarish::http::Request& request, const std::string& title,

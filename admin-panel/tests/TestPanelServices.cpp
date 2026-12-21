@@ -26,6 +26,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -314,9 +315,20 @@ try {
             const std::lock_guard<std::mutex> lock(guard);
             described = nlohmann::json::array({facadeHost});
         }
+        http::ClientRequest offer;
+        offer.method = "GET";
+        offer.target = "/login";
+        const http::ClientResponse offered = http::request("127.0.0.1", panel.port, offer, {});
+        CHECK(offered.status == 200);
+        CHECK(offered.body.find("data-sign-wait") == std::string::npos);
+        CHECK(offered.body.find("<form method=\"post\" action=\"/login/scan\">") != std::string::npos);
+        {
+            const std::lock_guard<std::mutex> lock(guard);
+            CHECK(expected.is_null());
+        }
         http::ClientRequest page;
-        page.method = "GET";
-        page.target = "/login";
+        page.method = "POST";
+        page.target = "/login/scan";
         const http::ClientResponse shown = http::request("127.0.0.1", panel.port, page, {});
         CHECK(shown.status == 200);
         CHECK(shown.body.find("class=\"qr-code\"><svg") != std::string::npos);
@@ -418,8 +430,30 @@ try {
         CHECK(fresh->get().admins.empty());
         std::string token;
         std::getline(std::ifstream(std::filesystem::path(unclaimed.stateDir) / "manage.token"), token);
-        CHECK(!signIn(port, admin, "/setup", "&token=" + bazarish::percentEncode(token)).empty());
+        std::mutex linesMutex;
+        std::vector<std::string> lines;
+        const bazarish::log::Level levelBefore = bazarish::log::level();
+        bazarish::log::setLevel(bazarish::log::Level::eInfo);
+        bazarish::log::setTap([&linesMutex, &lines](bazarish::log::Level, std::string_view,
+                                  std::string_view message) {
+            const std::lock_guard<std::mutex> lock(linesMutex);
+            lines.emplace_back(message);
+        });
+        const bool entered
+            = !signIn(port, admin, "/setup", "&token=" + bazarish::percentEncode(token)).empty();
+        bazarish::log::setTap({});
+        bazarish::log::setLevel(levelBefore);
+        CHECK(entered);
         CHECK(fresh->get().admins == std::vector<std::string>{admin.fingerprint()});
+        {
+            const std::lock_guard<std::mutex> lock(linesMutex);
+            CHECK(std::any_of(lines.begin(), lines.end(), [](const std::string& line) {
+                return line.find("administered by") != std::string::npos;
+            }));
+            for (const std::string& line : lines) {
+                CHECK(line.find(admin.fingerprint()) == std::string::npos);
+            }
+        }
         {
             const std::lock_guard<std::mutex> lock(guard);
             CHECK(described == nlohmann::json::array({kNewAddress}));

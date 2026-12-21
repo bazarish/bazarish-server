@@ -24,6 +24,8 @@ namespace {
 
 namespace http = bazarish::http;
 
+constexpr int kMisdirected = 421;
+
 std::string formEncoded(const std::string& text)
 {
     std::string out;
@@ -54,7 +56,8 @@ try {
     Config initial;
     initial.admins = {"jmqwewpdvbdns4x7ojmdxtznznkit6dhdt3ftaozjmkjb2cnmexq"};
     initial.consumer
-        = service::LoginConsumer{"Bazarish admin panel", {"http://127.0.0.1"}, "Administrator"};
+        = service::LoginConsumer{"Bazarish admin panel",
+            {"http://127.0.0.1", "https://Panel.Example:8443/admin"}, "Administrator"};
     const auto settings = std::make_shared<PanelSettings>(configPath, initial);
     const Identity identity = Identity::generate();
 
@@ -82,6 +85,19 @@ try {
     CHECK(refused.body.find("is-error") != std::string::npos);
     CHECK(refused.body.find("<script>alert") == std::string::npos);
     CHECK(refused.body.find("&lt;script&gt;") != std::string::npos);
+
+    const auto statusFor = [port](const std::string& host) {
+        http::ClientRequest asked;
+        asked.method = "GET";
+        asked.target = "/login";
+        asked.headers = {{"Host", host}};
+        return http::request("127.0.0.1", port, asked, {}).status;
+    };
+    CHECK(statusFor("127.0.0.1:" + std::to_string(port)) != kMisdirected);
+    CHECK(statusFor("localhost") != kMisdirected);
+    CHECK(statusFor("panel.example") != kMisdirected);
+    CHECK(statusFor("rebound.example") == kMisdirected);
+    CHECK(statusFor("rebound.example:" + std::to_string(port)) == kMisdirected);
 
     api.stop();
     serverThread.join();

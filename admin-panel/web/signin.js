@@ -46,7 +46,7 @@
                 show(event.target.dataset.signinShow);
             }
         });
-        show("copy");
+        show(document.querySelector("[data-signin-pane=\"scan\"] [data-sign-wait]") ? "scan" : "copy");
     }
 
     document.addEventListener("DOMContentLoaded", function () {

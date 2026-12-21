@@ -17,6 +17,7 @@
 #include <bazarish/Clock.hpp>
 #include <bazarish/ConfigFile.hpp>
 #include <bazarish/Crypto.hpp>
+#include <bazarish/Hmac.hpp>
 #include <bazarish/HttpServer.hpp>
 #include <bazarish/I2pAddress.hpp>
 #include <bazarish/JsonRead.hpp>
@@ -32,12 +33,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <future>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -50,6 +53,7 @@ using bazarish::server::sendHtml;
 using bazarish::server::sendJson;
 using bazarish::server::sendJsonText;
 using bazarish::server::setCookie;
+using bazarish::server::signInOffer;
 using bazarish::server::signInScan;
 
 namespace {
@@ -70,6 +74,32 @@ const char* const kLogsPagePath = "/logs";
 const char* const kManageLabel = "Panel management";
 constexpr int kManageThreads = 4;
 constexpr std::size_t kLocalTokenBytes = 32;
+constexpr std::array<std::string_view, 3> kLoopbackHosts = {"localhost", "127.0.0.1", "[::1]"};
+constexpr std::string_view kSchemeEnd = "://";
+
+std::string hostOfPlace(const std::string& place)
+{
+    std::string_view rest = place;
+    if (const std::size_t scheme = rest.find(kSchemeEnd); scheme != std::string_view::npos) {
+        rest.remove_prefix(scheme + kSchemeEnd.size());
+    }
+    rest = rest.substr(0, rest.find('/'));
+    if (rest.starts_with('[')) {
+        return std::string(rest.substr(0, rest.find(']') + 1));
+    }
+    return std::string(rest.substr(0, rest.find(':')));
+}
+
+std::vector<std::string> panelHosts(const std::string& listenHost,
+    const bazarish::service::LoginConsumer& consumer)
+{
+    std::vector<std::string> hosts(kLoopbackHosts.begin(), kLoopbackHosts.end());
+    hosts.push_back(listenHost);
+    for (const std::string& place : consumer.place) {
+        hosts.push_back(hostOfPlace(place));
+    }
+    return hosts;
+}
 
 void sendError(http::Response& response, const int status, const std::string& message)
 {
@@ -295,13 +325,16 @@ std::string HttpApi::loginFacade(const ServiceEntry& node)
     return facades.front().get<std::string>();
 }
 
-std::string HttpApi::loginForm(const std::string& error, http::Response& response)
+std::string HttpApi::loginForm(
+    const std::string& error, http::Response& response, const SignInCode code)
 {
     const std::int64_t now = nowSeconds();
     const std::optional<ServiceEntry> node = serviceOfKind(kServerServiceKind);
     const std::string facade = node.has_value() ? loginFacade(*node) : std::string();
     std::string scan;
-    if (!facade.empty()) {
+    if (!facade.empty() && code == SignInCode::eOffered) {
+        scan = signInOffer(assets_);
+    } else if (!facade.empty()) {
         const std::string challenge = auth_.issueChallenge(now, loginrelay::callbackUrl(facade));
         const std::string token = newSignInToken();
         const Bytes key = newLinkKey();
@@ -382,14 +415,16 @@ void HttpApi::registerRoutes()
         try {
             const std::string fingerprint = auth_.verify(
                 request.param("challenge"), request.param("blob"), nowSeconds());
-            if (localToken_.empty() || request.param("token") != localToken_) {
+            if (localToken_.empty()
+                || !bazarish::service::constantTimeEqual(request.param("token"), localToken_)) {
                 throw std::runtime_error("the first sign-in needs this host's token");
             }
             if (!settings_->claim(fingerprint)) {
                 redirectTo(response, "/login");
                 return;
             }
-            bazarish::log::info("this panel is now administered by {}", fingerprint);
+            bazarish::log::info(
+                "this panel is now administered by {}", bazarish::log::redact(fingerprint));
             setSessionCookie(response, sessions_.create(fingerprint, nowSeconds()));
             redirectTo(response, "/");
         } catch (const std::exception& error) {
@@ -420,6 +455,19 @@ void HttpApi::registerRoutes()
             return;
         }
         sendHtml(response, loginForm(std::string(), response));
+    }));
+
+    http_->post("/login/scan", filled([this, signedIn](
+                                   const http::Request& request, http::Response& response) {
+        if (settings_->unclaimed()) {
+            redirectTo(response, "/setup");
+            return;
+        }
+        if (signedIn(request)) {
+            redirectTo(response, "/");
+            return;
+        }
+        sendHtml(response, loginForm(std::string(), response, SignInCode::eShown));
     }));
 
     http_->get("/login/wait", filled([this](const http::Request& request, http::Response& response) {
@@ -537,7 +585,9 @@ void HttpApi::registerRoutes()
     });
 
     http_->post(kLocalInvitePath, filled([this](const http::Request& request, http::Response& response) {
-        if (localToken_.empty() || request.header(bazarish::admin::kLocalHeader) != localToken_) {
+        if (localToken_.empty()
+            || !bazarish::service::constantTimeEqual(
+                request.header(bazarish::admin::kLocalHeader), localToken_)) {
             sendError(response, 403, "only this host makes an invite this way");
             return;
         }
@@ -1039,7 +1089,8 @@ int HttpApi::bindManage()
                 throw std::runtime_error("the invite is used or has expired");
             }
             if (settings_->addAdmin(fingerprint)) {
-                bazarish::log::info("{} administers this panel now", fingerprint);
+                bazarish::log::info(
+                    "{} administers this panel now", bazarish::log::redact(fingerprint));
             }
             sendJson(response, nlohmann::json{{"ok", true}, {"you", fingerprint}});
         } catch (const std::exception& error) {
@@ -1088,6 +1139,7 @@ int HttpApi::bind(const std::string& host, const int port)
     options.denyFraming = true;
     options.host = host;
     options.port = port;
+    options.hosts = panelHosts(host, settings_->get().consumer);
     http_ = std::make_unique<http::Server>(options);
     localToken_ = toHex(randomBytes(kLocalTokenBytes));
     writePrivateFile(std::filesystem::path(settings_->get().stateDir) / kLocalTokenFile, localToken_);

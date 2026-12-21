@@ -457,7 +457,7 @@ void HttpApi::registerRoutes()
         sendHtml(response, loginForm(std::string(), response));
     }));
 
-    http_->post("/login/scan", filled([this, signedIn](
+    http_->post("/login-scan", filled([this, signedIn](
                                    const http::Request& request, http::Response& response) {
         if (settings_->unclaimed()) {
             redirectTo(response, "/setup");

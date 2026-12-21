@@ -321,14 +321,14 @@ try {
         const http::ClientResponse offered = http::request("127.0.0.1", panel.port, offer, {});
         CHECK(offered.status == 200);
         CHECK(offered.body.find("data-sign-wait") == std::string::npos);
-        CHECK(offered.body.find("<form method=\"post\" action=\"/login/scan\">") != std::string::npos);
+        CHECK(offered.body.find("<form method=\"post\" action=\"/login-scan\">") != std::string::npos);
         {
             const std::lock_guard<std::mutex> lock(guard);
             CHECK(expected.is_null());
         }
         http::ClientRequest page;
         page.method = "POST";
-        page.target = "/login/scan";
+        page.target = "/login-scan";
         const http::ClientResponse shown = http::request("127.0.0.1", panel.port, page, {});
         CHECK(shown.status == 200);
         CHECK(shown.body.find("class=\"qr-code\"><svg") != std::string::npos);

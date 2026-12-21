@@ -254,10 +254,10 @@ void testWebFlow()
         const http::ClientResponse offered = call(port, "GET", "/");
         CHECK(offered.status == 200);
         CHECK(offered.body.find("data-sign-wait") == std::string::npos);
-        CHECK(offered.body.find("<form method=\"post\" action=\"/login/scan\">") != std::string::npos);
+        CHECK(offered.body.find("<form method=\"post\" action=\"/login-scan\">") != std::string::npos);
         CHECK(offered.headers.count("set-cookie") == 0);
 
-        const http::ClientResponse shown = call(port, "POST", "/login/scan");
+        const http::ClientResponse shown = call(port, "POST", "/login-scan");
         CHECK(shown.status == 200);
         CHECK(shown.body.find("class=\"qr-code\"><svg") != std::string::npos);
         const std::string pasted = between(shown.body, "<pre class=\"copy\">", "</pre>");
@@ -291,7 +291,7 @@ void testWebFlow()
             != std::string::npos);
         CHECK(wait(token) == "gone");
 
-        const http::ClientResponse forged = call(port, "POST", "/login/scan");
+        const http::ClientResponse forged = call(port, "POST", "/login-scan");
         const std::string other = options.logins
             ->held(between(forged.body, "data-sign-wait=\"/login/wait?nonce=", "\""), now())
             ->challenge;

@@ -233,7 +233,7 @@ void PortalApi::setupWebRoutes()
         sendHtml(response, homePage(request, sessionUser(request), std::string(), response));
     }));
 
-    http_->post("/login/scan", filled([this, sessionUser](
+    http_->post("/login-scan", filled([this, sessionUser](
                                    const http::Request& request, http::Response& response) {
         sendHtml(response,
             homePage(request, sessionUser(request), std::string(), response, SignInCode::eShown));

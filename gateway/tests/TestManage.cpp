@@ -92,7 +92,7 @@ try {
     const fs::path config = scratch.path() / "gateway.json";
     {
         std::ofstream out(config);
-        out << R"({"basePath": "/secret", "state": ")" << scratch.path().string() << R"("})";
+        out << R"({"basePath": "/5ec2e7", "state": ")" << scratch.path().string() << R"("})";
     }
     std::atomic<int> restarts{0};
     nlohmann::json written = {{"streamPool", 4}};
@@ -192,6 +192,9 @@ try {
     CHECK(loginStatus == kOk);
     const http::ClientResponse device = call(web, "GET", "/ui/device", cookie);
     CHECK(device.status == kOk);
+    CHECK(device.headers.count("cache-control") == 1 && device.headers.at("cache-control") == "no-store");
+    const http::ClientResponse state = call(web, "GET", "/ui/state", cookie);
+    CHECK(state.headers.count("cache-control") == 1 && state.headers.at("cache-control") == "no-store");
     const std::string deviceLink = bazarish::parseJson(device.body).at("link").get<std::string>();
     CHECK(deviceLink.find("gatewayadmin?v=1&dest=") != std::string::npos);
     CHECK(deviceLink.find(kInviteMark) == std::string::npos);
@@ -204,7 +207,7 @@ try {
     const fs::path freshConfig = fresh.path() / "gateway.json";
     {
         std::ofstream out(freshConfig);
-        out << R"({"basePath": "/secret", "state": ")" << fresh.path().string() << R"("})";
+        out << R"({"basePath": "/5ec2e7", "state": ")" << fresh.path().string() << R"("})";
     }
     bazarish::gateway::Manage first(
         bazarish::gateway::Manage::Options{freshConfig, fresh.path(), {}, {}, testutil::kLoopback, 0}, hooks,

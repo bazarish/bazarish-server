@@ -77,7 +77,7 @@ def change(name, edit):
         json.dump(config, file)
 change("admin-panel", lambda c: c.update(admin=["the-operator-who-claimed-it"]))
 change("server-service", lambda c: c.update(registration={"requireApproval": True}))
-change("gateway", lambda c: c.update(basePath="/the-path-clients-were-given"))
+change("gateway", lambda c: c.update(basePath="/5e7b0c11e4750a9d"))
 OPERATOR
 for state in /var/lib/bazarish/*/; do
     echo "$state" > "$state$kOperatorFile"

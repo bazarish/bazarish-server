@@ -9,6 +9,7 @@
 #include <bazarish/Bytes.hpp>
 #include <bazarish/ConfigFile.hpp>
 #include <bazarish/Crypto.hpp>
+#include <bazarish/Hmac.hpp>
 #include <bazarish/HttpResponses.hpp>
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/Links.hpp>
@@ -43,6 +44,13 @@ constexpr int kStatusNotFound = 404;
 constexpr int kStatusConflict = 409;
 constexpr int kStatusUnavailable = 503;
 constexpr std::array<std::string_view, 3> kLoopbackHosts = {"localhost", "127.0.0.1", "[::1]"};
+constexpr char kNoStore[] = "no-store";
+
+http::Response unstored(http::Response response)
+{
+    response.headers["Cache-Control"] = kNoStore;
+    return response;
+}
 
 http::Response failure(const int status, const std::string& why)
 {
@@ -97,7 +105,7 @@ void Manage::claimLocked(const std::string& fingerprint)
     ConfigFile(options_.configPath).set({"admin"}, fingerprint);
     admin_ = fingerprint;
     invites_.clear();
-    log::info("this gateway is now administered by {}", fingerprint);
+    log::info("this gateway is now administered by {}", log::redact(fingerprint));
 }
 
 std::string Manage::link(const std::string& address, const std::string& invite) const
@@ -153,7 +161,7 @@ std::string Manage::signIn(
 
 bool Manage::fromThisHost(const http::Request& request) const
 {
-    return !localToken_.empty() && request.header(kLocalHeader) == localToken_;
+    return !localToken_.empty() && service::constantTimeEqual(request.header(kLocalHeader), localToken_);
 }
 
 std::optional<std::string> Manage::admitted(const Face face, const http::Request& request)
@@ -192,7 +200,7 @@ void Manage::routes(http::Server& server, const Face face)
             return failure(kStatusUnauthorized, "sign in first");
         }
         try {
-            return handler(request);
+            return unstored(handler(request));
         } catch (const std::invalid_argument& error) {
             return failure(kStatusBadRequest, error.what());
         } catch (const std::exception& error) {
@@ -215,7 +223,7 @@ void Manage::routes(http::Server& server, const Face face)
             state["you"] = *in;
             state["manageAddress"] = keyedManageAddress();
         }
-        return http::jsonResponse(state);
+        return unstored(http::jsonResponse(state));
     });
 
     server.get("/ui/status", [this, adminOnly](const http::Request& request) {

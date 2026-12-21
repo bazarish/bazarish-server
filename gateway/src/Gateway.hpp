@@ -172,6 +172,7 @@ private:
     void joinTaken(std::thread& slot);
     void orphan(const std::shared_ptr<StreamEntry>& entry);
     void retire(const std::shared_ptr<Session>& session);
+    void closeSockets(const std::shared_ptr<Session>& session);
 
     struct Local {
         std::weak_ptr<Session> session;

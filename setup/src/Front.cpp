@@ -315,13 +315,28 @@ std::optional<server::FrontSpec> applyRequest(const Layout& layout, const fs::pa
     return applied;
 }
 
+fs::path stateUnder(const Layout& layout, const std::string& state)
+{
+    const fs::path path(state);
+    if (!path.is_absolute()) {
+        throw std::invalid_argument("front: the state directory " + state + " is not an absolute path");
+    }
+    const fs::path resolved = fs::weakly_canonical(path);
+    const fs::path inside = resolved.lexically_relative(fs::weakly_canonical(layout.stateDir));
+    if (inside.empty() || inside == "." || *inside.begin() == "..") {
+        throw std::invalid_argument(
+            "front: the state directory " + state + " is not under " + layout.stateDir.string());
+    }
+    return resolved;
+}
+
 }  // namespace
 
 std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
     const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
 {
-    if (!basePath.starts_with('/')) {
-        throw std::invalid_argument("front: the gateway's base path starts with /");
+    if (!server::isGatewayBasePath(basePath)) {
+        throw std::invalid_argument("front: the gateway's base path is a slash and lowercase hex digits");
     }
     return "map $http_upgrade $bazarish_upgrade {\n    default upgrade;\n    \"\" close;\n}\n\n"
         + serverHead(spec, certificate, paths) + "\n    location = " + nginxWord(basePath, "the gateway's base path")
@@ -395,7 +410,7 @@ Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const F
         const std::string upstream = server::hostPort(
             gateway.at("listen").at("host").get<std::string>(), gateway.at("listen").at("port").get<int>());
         const std::optional<server::FrontSpec> applied = applyRequest(layout,
-            gateway.at("state").get<std::string>(), server::kGatewayFront, gatewayPaths,
+            stateUnder(layout, gateway.at("state").get<std::string>()), server::kGatewayFront, gatewayPaths,
             [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
                 return nginxSite(spec, basePath, upstream, certificate, gatewayPaths);
             });
@@ -404,7 +419,8 @@ Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const F
         }
     }
     if (installed(layout, Kind::eServerService)) {
-        const fs::path state = configJson(layout, Kind::eServerService).at("state").get<std::string>();
+        const fs::path state
+            = stateUnder(layout, configJson(layout, Kind::eServerService).at("state").get<std::string>());
         const std::optional<std::string> previous = siteText(state / server::kPortalFront.applied);
         const std::string upstream = portalUpstream(layout);
         const std::optional<server::FrontSpec> applied = applyRequest(layout, state, server::kPortalFront,

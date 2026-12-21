@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "Settings.hpp"
 
+#include <FrontSpec.hpp>
 #include <OpsSettings.hpp>
 
 #include <bazarish/I2p.hpp>
@@ -196,8 +197,9 @@ Settings Settings::from(const ConfigView& config)
     }
 
     settings.basePath = config.text("basePath");
-    if (settings.basePath.empty() || settings.basePath.front() != '/') {
-        throw std::runtime_error("\"basePath\" is mandatory and starts with a slash");
+    if (!server::isGatewayBasePath(settings.basePath)) {
+        throw std::runtime_error(
+            "\"basePath\" is mandatory: a slash and then lowercase hex digits only");
     }
     settings.publicAddress = publicAddressFrom(config.text("publicAddress"));
     settings.stateDir = std::filesystem::path(config.text("state"));

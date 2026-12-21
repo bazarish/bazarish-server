@@ -20,6 +20,8 @@
 
 namespace bazarish::gateway {
 
+inline constexpr std::chrono::seconds kFirstFrameWithin{30};
+
 class Session {
 public:
     Session(std::string cookie, std::int64_t now);
@@ -32,6 +34,7 @@ public:
     std::size_t sockets() const { return sockets_; }
     bool full() const { return sockets_ >= kMaxSocketsPerSession; }
 
+    void heard() { heard_ = true; }
     bool expired(std::int64_t now, std::int64_t ttlSeconds) const;
 
     void remember(std::uint32_t ref, Bytes answer);
@@ -61,6 +64,8 @@ private:
     std::string cookie_;
     Ids ids_;
     std::size_t sockets_ = 0;
+    std::int64_t openedAt_ = 0;
+    bool heard_ = false;
     std::int64_t aloneSince_ = 0;
     std::map<std::uint32_t, Bytes> answers_;
     std::deque<std::uint32_t> answerOrder_;

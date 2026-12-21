@@ -38,7 +38,7 @@ section, stops it at start with an error that names the key.
 | Key | What it sets |
 |---|---|
 | `listen` | Host and port. The front reaches it here; clients never do |
-| `basePath` | The path the gateway answers at. Mandatory |
+| `basePath` | The path the gateway answers at: a slash, then lowercase hex digits. Mandatory |
 | `publicAddress` | Where the front answers clients, `http(s)://host[:port]` with no path; the host may be an IPv4 or `[IPv6]` address. Only builds the link the admin panel shows |
 | `state` | Where the router keeps its netDb, keys and tunnels and the gateway its own identity and sealing key; a session's torrents keep nothing on disk |
 | `reseed` | su3 archives a router with no peers starts from. Empty leaves the engine its built-in hosts |
@@ -60,7 +60,7 @@ section, stops it at start with an error that names the key.
 Make the path from the system's random source, and keep the file to the daemon:
 
 ```
-head -c 18 /dev/urandom | base64 | tr -d '=+/' | head -c 24    # basePath
+echo /$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')    # basePath
 chmod 600 /etc/bazarish/gateway.json
 ```
 

@@ -14,6 +14,7 @@ constexpr std::size_t kAnswersRemembered = 64;
 Session::Session(std::string cookie, const std::int64_t now)
     : cookie_(std::move(cookie))
     , ids_(/*odd=*/true)
+    , openedAt_(now)
     , aloneSince_(now)
 {
 }
@@ -36,6 +37,9 @@ void Session::removeSocket(const std::int64_t now)
 
 bool Session::expired(const std::int64_t now, const std::int64_t ttlSeconds) const
 {
+    if (!heard_ && now - openedAt_ >= kFirstFrameWithin.count()) {
+        return true;
+    }
     if (sockets_ > 0) {
         return false;
     }

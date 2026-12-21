@@ -1,7 +1,7 @@
 {
     "listen": { "host": "127.0.0.1", "port": 8440 },
 
-    "basePath": "/CHANGE-ME-to-something-nobody-guesses",
+    "basePath": "/00000000000000000000000000000000",
     "publicAddress": "https://gateway.example",
 
     "state": "/var/lib/bazarish/gateway",

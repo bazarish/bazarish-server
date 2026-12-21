@@ -810,6 +810,7 @@ void Gateway::bindSession(
     }
     for (const std::shared_ptr<Session>& gone : swept) {
         retire(gone);
+        closeSockets(gone);
     }
     if (full) {
         const std::string why = "this session holds as many sockets as it may";
@@ -878,6 +879,22 @@ void Gateway::retire(const std::shared_ptr<Session>& session)
     }
     if (publishedGone) {
         dropUnrouted();
+    }
+}
+
+void Gateway::closeSockets(const std::shared_ptr<Session>& session)
+{
+    std::vector<http::SocketPtr> held;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& [socket, connection] : connections_) {
+            if (connection.session == session) {
+                held.push_back(socket);
+            }
+        }
+    }
+    for (const http::SocketPtr& socket : held) {
+        refuse(socket, "its session sent no frame in time");
     }
 }
 
@@ -1022,6 +1039,7 @@ void Gateway::onFrame(const http::SocketPtr& socket, Frame arrived)
         const auto found = connections_.find(socket);
         if (found != connections_.end()) {
             session = found->second.session;
+            session->heard();
             joining = found->second.joined;
         }
     }
@@ -1108,6 +1126,7 @@ void Gateway::onHello(const http::SocketPtr& socket, const Frame& frame)
             return;
         }
         found->second.greeted = true;
+        found->second.session->heard();
         connection = found->second;
         replaced = connection.session->control;
         connection.session->control = socket;
@@ -2478,6 +2497,7 @@ void Gateway::statusLoop()
         }
         for (const std::shared_ptr<Session>& gone : swept) {
             retire(gone);
+            closeSockets(gone);
         }
         for (const http::SocketPtr& late : lateOpenings()) {
             refuse(late, "an opening that made no session in time");

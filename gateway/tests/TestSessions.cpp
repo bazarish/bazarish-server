@@ -30,6 +30,20 @@ try {
     CHECK(store.holding(tickets.front(), kStart) == first);
     CHECK(store.holding(randomBytes(kTicketBytes), kStart) == nullptr);
 
+    {
+        const std::int64_t silence = kFirstFrameWithin.count();
+        Session silent("silent", kStart);
+        silent.addSocket();
+        CHECK(!silent.expired(kStart + silence - 1, kTtl));
+        CHECK(silent.expired(kStart + silence, kTtl));
+        Session spoken("spoken", kStart);
+        spoken.addSocket();
+        spoken.heard();
+        CHECK(!spoken.expired(kStart + 10 * kTtl, kTtl));
+    }
+    first->heard();
+    second->heard();
+
     first->addSocket();
     CHECK(first->sockets() == 1);
     CHECK(!first->expired(kStart + 10 * kTtl, kTtl));

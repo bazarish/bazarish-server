@@ -32,7 +32,7 @@ bool refusedNaming(const std::string& text, const std::string& key)
 
 std::string withBase(const std::string& rest)
 {
-    return R"({"basePath": "/s", "state": "/t", )" + rest + "}";
+    return R"({"basePath": "/5e", "state": "/t", )" + rest + "}";
 }
 
 const char* kWhole = R"({
@@ -93,7 +93,7 @@ try {
     const Settings example = Settings::from(ConfigView(ConfigFile(BAZARISH_GATEWAY_EXAMPLE).read()));
     CHECK(example.basePath.front() == '/');
 
-    CHECK(refusedNaming(R"({"basePath": "/s", "state": "/t", "token": "x"})", "token"));
+    CHECK(refusedNaming(R"({"basePath": "/5e", "state": "/t", "token": "x"})", "token"));
     CHECK(refusedNaming(withBase(R"("decoy": {"minBytes": 1024})"),
         "decoy.minBytes"));
     CHECK(refusedNaming(withBase(R"("i2p": {"privacy": "minimal", "tunnelQuantity": 3})"),
@@ -117,7 +117,7 @@ try {
     CHECK(Settings::from(document(withBase(R"("server": null)"))).server == std::nullopt);
 
     const Settings bare = Settings::from(document(R"({
-        "basePath": "/secret", "state": "/tmp/s"
+        "basePath": "/5ec2e7", "state": "/tmp/s"
     })"));
     CHECK(bare.listenHost == "127.0.0.1");
     CHECK(bare.decoyPage.parts.size() == 1);
@@ -136,25 +136,29 @@ try {
     CHECK(bare.notFoundBody.find("404 Not Found") != std::string::npos);
 
     CHECK_THROWS(Settings::from(document(R"({"state": "/tmp/s"})")));
-    CHECK(Settings::from(document(R"({"basePath": "/p", "state": "/tmp/s",
+    CHECK(Settings::from(document(R"({"basePath": "/9f", "state": "/tmp/s",
         "publicAddress": "https://gate.example:8443"})")).publicAddress
         == "https://gate.example:8443");
-    CHECK(Settings::from(document(R"({"basePath": "/p", "state": "/tmp/s",
+    CHECK(Settings::from(document(R"({"basePath": "/9f", "state": "/tmp/s",
         "publicAddress": "http://[2001:db8::5]:8080"})")).publicAddress
         == "http://[2001:db8::5]:8080");
     for (const char* const wrong : {"gate.example", "https://", "https://gate.example/",
              "https://gate.example/p", "https://gate.example?x", "ftp://gate.example"}) {
         CHECK_THROWS(Settings::from(document(
-            std::string(R"({"basePath": "/p", "state": "/tmp/s", "publicAddress": ")")
+            std::string(R"({"basePath": "/9f", "state": "/tmp/s", "publicAddress": ")")
             + wrong + "\"}")));
     }
     CHECK_THROWS(
         Settings::from(document(R"({"basePath": "", "state": "/tmp/s"})")));
     CHECK_THROWS(
         Settings::from(document(R"({"basePath": "secret", "state": "/tmp/s"})")));
+    for (const char* const wrong : {"/", "/secret", "/5E", "/5e/", "/5e;", "/5e }", "//5e"}) {
+        CHECK_THROWS(Settings::from(document(
+            std::string(R"({"basePath": ")") + wrong + R"(", "state": "/tmp/s"})")));
+    }
     CHECK_THROWS(Settings::from(document(
-        R"({"basePath": "/s", "state": "/t", "reseed": ["http://seed.example/"]})")));
-    CHECK_THROWS(Settings::from(document(R"({"basePath": "/s"})")));
+        R"({"basePath": "/5e", "state": "/t", "reseed": ["http://seed.example/"]})")));
+    CHECK_THROWS(Settings::from(document(R"({"basePath": "/5e"})")));
 
     for (const char* const wrong : {
              R"({"page": {"maxBytes": 1024, "parts": [{"weight": 1, "medianBytes": 4096, "sigma": 1}]}})",
@@ -164,33 +168,33 @@ try {
              R"({"resource": {"maxBytes": 4096, "parts": [{"weight": 1, "medianBytes": 9, "sigma": 0}]}})",
              R"({"resource": {"parts": [{"weight": 1, "medianBytes": 9, "sigma": 1}]}})"}) {
         CHECK_THROWS(Settings::from(document(
-            std::string(R"({"basePath": "/s", "state": "/t", "decoy": )") + wrong + "}")));
+            std::string(R"({"basePath": "/5e", "state": "/t", "decoy": )") + wrong + "}")));
     }
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t", "sessionTtlSeconds": 0
+        "basePath": "/5e", "state": "/t", "sessionTtlSeconds": 0
     })")));
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t", "i2p": { "privacy": "short" }
+        "basePath": "/5e", "state": "/t", "i2p": { "privacy": "short" }
     })")));
 
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t", "notFound": "/no/such/page.html"
+        "basePath": "/5e", "state": "/t", "notFound": "/no/such/page.html"
     })")));
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t", "pools": { "stream": -1 }
+        "basePath": "/5e", "state": "/t", "pools": { "stream": -1 }
     })")));
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t", "pools": { "call": 17 }
+        "basePath": "/5e", "state": "/t", "pools": { "call": 17 }
     })")));
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t", "pools": { "watch": 17 }
+        "basePath": "/5e", "state": "/t", "pools": { "watch": 17 }
     })")));
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t", "pools": { "torrent": 17 }
+        "basePath": "/5e", "state": "/t", "pools": { "torrent": 17 }
     })")));
 
     const Settings routed = Settings::from(document(R"({
-        "basePath": "/s", "state": "/t",
+        "basePath": "/5e", "state": "/t",
         "direct": [{"dest": "alpha.b32.i2p", "host": "10.0.0.2", "port": 8418, "pin": "ab12"}]
     })"));
     CHECK(routed.direct.size() == 1);
@@ -200,11 +204,11 @@ try {
     CHECK(routed.direct.front().pin == "ab12");
 
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t",
+        "basePath": "/5e", "state": "/t",
         "direct": [{"dest": "alpha.b32.i2p", "host": "10.0.0.2", "port": 8418}]
     })")));
     CHECK_THROWS(Settings::from(document(R"({
-        "basePath": "/s", "state": "/t",
+        "basePath": "/5e", "state": "/t",
         "direct": [{"host": "10.0.0.2", "port": 8418, "pin": "ab12"}]
     })")));
 

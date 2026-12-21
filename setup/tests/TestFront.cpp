@@ -1,8 +1,11 @@
 // Bazarish project (c) 2026
 #include "Front.hpp"
+#include "Setup.hpp"
 #include "TestUtil.hpp"
 
 #include <bazarish/PrivateFile.hpp>
+
+#include <nlohmann/json.hpp>
 
 #include <openssl/pem.h>
 #include <openssl/x509.h>
@@ -95,6 +98,9 @@ try {
     CHECK_THROWS(bazarish::setup::portalSite(portal, "127.0.0.1:8422", std::nullopt, kPaths));
     CHECK_THROWS(bazarish::setup::portalSite(portal, "127.0.0.1:8422;\n}\nserver { root /", kCertificate, kPaths));
     CHECK_THROWS(bazarish::setup::nginxSite(stub, "/x { return 200; } location /y", kGateway, kCertificate, kPaths));
+    for (const char* const wrong : {"/", "/secret", "/0011AABB", "/0011aabb/", "0011aabb", "/00:11"}) {
+        CHECK_THROWS(bazarish::setup::nginxSite(stub, wrong, kGateway, kCertificate, kPaths));
+    }
     CHECK_THROWS(bazarish::setup::nginxSite(stub, kBasePath, "127.0.0.1:8440; include /etc", kCertificate, kPaths));
     CHECK_THROWS(bazarish::server::frontSpecFrom(
         nlohmann::json{{"name", std::string("203.0.113.7\0;\n}", 15)}, {"port", 443}, {"tls", "selfsigned"}},
@@ -107,6 +113,29 @@ try {
     const bazarish::setup::FrontCertificate byIp = bazarish::setup::frontSelfSigned(scratch.path() / "ip", hidden);
     CHECK(namesSubject(byIp.certificate, "203.0.113.7"));
     CHECK(!namesSubject(byIp.certificate, "gw.example.org"));
+
+    {
+        const bazarish::setup::Layout layout{
+            scratch.path() / "etc", scratch.path() / "state", "/assets/panel", "/assets/portal", ""};
+        CHECK(!bazarish::setup::init(layout, bazarish::setup::Kind::eGateway).empty());
+        const bazarish::setup::FrontPaths paths{scratch.path() / "site.conf", scratch.path() / "tls",
+            scratch.path() / "acme", scratch.path() / "cover", scratch.path() / "live"};
+        CHECK(bazarish::setup::frontApply(layout, paths, paths).empty());
+        const nlohmann::json kept = bazarish::setup::configJson(layout, bazarish::setup::Kind::eGateway);
+        const auto stateAt = [&layout, &kept](const std::string& state) {
+            nlohmann::json moved = kept;
+            moved["state"] = state;
+            bazarish::writeFileAtomic(
+                bazarish::setup::configOf(layout, bazarish::setup::Kind::eGateway), moved.dump());
+        };
+        for (const std::string& wrong : {std::string("state/gateway"), (scratch.path() / "elsewhere").string(),
+                 (scratch.path() / "state" / ".." / "elsewhere").string(), (scratch.path() / "state").string()}) {
+            stateAt(wrong);
+            CHECK_THROWS(bazarish::setup::frontApply(layout, paths, paths));
+        }
+        stateAt(kept.at("state").get<std::string>());
+        CHECK(bazarish::setup::frontApply(layout, paths, paths).empty());
+    }
 
     std::printf("TestFront: all checks passed\n");
     return 0;

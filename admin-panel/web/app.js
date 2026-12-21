@@ -1750,7 +1750,8 @@
             wrap.appendChild(sheet);
 
             function describe() {
-                summary.textContent = [name.value.trim(), kind.value, url.value.trim()]
+                var label = name.value.trim();
+                summary.textContent = [label, kind.value === label ? "" : kind.value, url.value.trim()]
                     .filter(function (part) { return part; }).join(" · ");
             }
             describe();

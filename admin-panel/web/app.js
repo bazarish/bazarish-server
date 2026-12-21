@@ -12,6 +12,8 @@
     var kSecondsPerMinute = 60;
     var kSecondsPerHour = 3600;
     var kSecondsPerDay = 86400;
+    var kMinutesPerHour = 60;
+    var kHoursPerDay = 24;
     var kMinPort = 1;
     var kMaxPort = 65535;
     var kConsumerNameMax = 96;
@@ -1014,15 +1016,15 @@
     }
 
     function uptimeText(seconds) {
+        var minutes = Math.floor(seconds / kSecondsPerMinute);
+        var hours = Math.floor(seconds / kSecondsPerHour);
         if (seconds >= kSecondsPerDay) {
-            return Math.floor(seconds / kSecondsPerDay) + "d "
-                + Math.floor((seconds % kSecondsPerDay) / kSecondsPerHour) + "h";
+            return t("%1 d %2 h", Math.floor(seconds / kSecondsPerDay), hours % kHoursPerDay);
         }
         if (seconds >= kSecondsPerHour) {
-            return Math.floor(seconds / kSecondsPerHour) + "h "
-                + Math.floor((seconds % kSecondsPerHour) / kSecondsPerMinute) + "m";
+            return t("%1 h %2 min", hours, minutes % kMinutesPerHour);
         }
-        return Math.floor(seconds / kSecondsPerMinute) + "m";
+        return t("%1 min", minutes);
     }
 
     function networkText(state) {

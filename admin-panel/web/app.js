@@ -1702,11 +1702,27 @@
         function serviceRow(service) {
             var wrap = element("div", "service");
             var row = element("div", "service-row");
+            var summary = element("span", "service-summary");
+            row.appendChild(summary);
+            var edit = element("button", "chip", t("edit"));
+            edit.type = "button";
+            row.appendChild(edit);
+            var drop = element("button", "chip", t("remove"));
+            row.appendChild(drop);
+            wrap.appendChild(row);
+
+            var sheet = element("dialog", "qr-sheet service-sheet");
+            function labelled(title, control) {
+                var label = element("label", "service-field");
+                label.appendChild(element("span", "field-label", t(title)));
+                label.appendChild(control);
+                sheet.appendChild(label);
+            }
             var name = element("input", "field");
             name.type = "text";
             name.placeholder = "core";
             name.value = service ? service.name : "";
-            row.appendChild(name);
+            labelled(N_("Name"), name);
             var kind = element("select", "field");
             kServiceKinds.forEach(function (known) {
                 var option = document.createElement("option");
@@ -1717,24 +1733,30 @@
                 }
                 kind.appendChild(option);
             });
-            row.appendChild(kind);
+            labelled(N_("Kind"), kind);
             var url = element("input", "field");
             url.type = "text";
             url.placeholder = "https://127.0.0.1:8428";
             url.value = service ? service.url : "";
-            row.appendChild(url);
-            var drop = element("button", "chip", t("remove"));
-            row.appendChild(drop);
-            wrap.appendChild(row);
-
-            var pinRow = element("div", "service-key");
-            pinRow.appendChild(element("span", "control-label", t("TLS pin")));
+            labelled(N_("Address"), url);
             var pin = element("input", "field");
             pin.type = "text";
             pin.placeholder = t("TLS pin from the service's log");
             pin.value = service ? (service.pin || "") : "";
-            pinRow.appendChild(pin);
-            wrap.appendChild(pinRow);
+            labelled(N_("TLS pin"), pin);
+            var close = element("button", "btn btn-quiet", t("Close"));
+            close.type = "button";
+            sheet.appendChild(close);
+            wrap.appendChild(sheet);
+
+            function describe() {
+                summary.textContent = [name.value.trim(), kind.value, url.value.trim()]
+                    .filter(function (part) { return part; }).join(" · ");
+            }
+            describe();
+            close.addEventListener("click", function () { sheet.close(); });
+            sheet.addEventListener("close", describe);
+            edit.addEventListener("click", function () { sheet.showModal(); });
 
             var entry = { name: name, kind: kind, url: url, pin: pin, dropped: false };
             drop.addEventListener("click", function () {
@@ -1749,18 +1771,15 @@
             rows.push(entry);
             return wrap;
         }
-        var head = element("div", "service-head");
-        [N_("Name"), N_("Kind"), N_("Address")].forEach(function (title) {
-            head.appendChild(element("span", "field-label", t(title)));
-        });
-        serviceBlock.appendChild(head);
         (data.services || []).forEach(function (service) {
             serviceBlock.appendChild(serviceRow(service));
         });
         var addRow = element("div", "controls");
         var add = element("button", "chip", t("add service"));
         add.addEventListener("click", function () {
-            serviceBlock.insertBefore(serviceRow(null), addRow);
+            var added = serviceRow(null);
+            serviceBlock.insertBefore(added, addRow);
+            added.querySelector("dialog").showModal();
         });
         addRow.appendChild(add);
         serviceBlock.appendChild(addRow);

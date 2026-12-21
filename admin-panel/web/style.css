@@ -701,14 +701,6 @@ body.centred {
         overflow: visible;
     }
 
-    .service-head {
-        display: none;
-    }
-
-    .service-row {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
     .nav {
         display: flex;
         gap: 0.5rem;
@@ -1086,12 +1078,33 @@ body.centred {
     margin-top: 0.6rem;
 }
 
-.service-head,
 .service-row {
     display: grid;
-    grid-template-columns: 8rem 9rem minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 0.5rem;
     align-items: center;
+}
+
+.service-summary {
+    font-size: 0.8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.qr-sheet.service-sheet {
+    width: min(32rem, 90vw);
+    text-align: start;
+}
+
+.service-field {
+    display: grid;
+    gap: 0.35rem;
+    margin-bottom: 0.75rem;
+}
+
+.service-field .field-label {
+    margin: 0;
 }
 
 .link-list {
@@ -1140,28 +1153,8 @@ body.centred {
     color: var(--bz-ink-faint);
 }
 
-.service-head {
-    margin-top: 1rem;
-}
-
-.service-head .field-label {
-    margin: 0;
-}
-
-.service-row select.field {
+.service-sheet select.field {
     padding: 0.55rem 0.7rem;
-}
-
-.service-key {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-top: 0.4rem;
-}
-
-.service-key .field {
-    flex: 1 1 12rem;
-    width: auto;
 }
 
 .panel-note.is-warning {

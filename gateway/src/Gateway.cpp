@@ -169,6 +169,8 @@ Gateway::Gateway(Settings settings, i2p::Router& router, OpsControl control)
         http::Server::Options options;
         options.host = settings_.listenHost;
         options.port = settings_.listenPort;
+        options.serverName = settings_.serverName;
+        options.refusal = notFound();
         return options;
     }())
     , sessions_(settings_.sessionTtlSeconds)
@@ -199,7 +201,6 @@ http::Response Gateway::notFound() const
     http::Response response;
     response.status = 404;
     response.contentType = "text/html";
-    response.headers["Server"] = settings_.serverName;
     response.body = settings_.notFoundBody;
     return response;
 }
@@ -328,6 +329,9 @@ nlohmann::json Gateway::changeSettings(const nlohmann::json& body)
         if (body.contains("publicAddress")) {
             const std::string address
                 = publicAddressFrom(body.at("publicAddress").get<std::string>());
+            if (Settings::from(ConfigView(ConfigFile(control_.configPath).read())).publicAddress != address) {
+                writes.push_back({{"publicPin"}, ""});
+            }
             writes.push_back({{"publicAddress"}, address});
         }
         if (body.contains("direct")) {
@@ -423,7 +427,6 @@ http::Response Gateway::decoy(const http::Request& request) const
     http::Response response;
     response.status = 200;
     response.contentType = resource ? "image/jpeg" : "text/html";
-    response.headers["Server"] = settings_.serverName;
     response.body.assign(noise.begin(), noise.end());
     return response;
 }
@@ -433,14 +436,6 @@ int Gateway::start()
     http::SocketRoutes routes;
     routes.maxMessageBytes = gateway::kMaxRecordBytes;
     routes.silenceLimit = kSilenceLimit;
-    routes.pinged = [this](const http::SocketPtr& raw, const std::string& payload) {
-        const std::optional<std::uint8_t> flags = gateway::flagsOfPing(payload);
-        if (!flags.has_value()) {
-            bazarish::log::debug("a ping that carries no state");
-            return;
-        }
-        noteFlags(raw, *flags);
-    };
     routes.admit = [this](const http::Request& request) -> std::optional<http::Response> {
         if (!admitted(request)) {
             return notFound();
@@ -646,6 +641,9 @@ void Gateway::rawMessage(const http::SocketPtr& raw, const std::vector<unsigned 
         return;
     }
     noteFlags(raw, opened->flags);
+    if ((opened->flags & gateway::kRecordAsks) != 0) {
+        channel->answerProbe();
+    }
     if (gateway::isFiller(*opened)) {
         return;
     }

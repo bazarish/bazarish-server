@@ -4,6 +4,7 @@
 #include "TestUtil.hpp"
 
 #include <bazarish/PrivateFile.hpp>
+#include <bazarish/Tls.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -110,6 +111,14 @@ try {
     const bazarish::setup::FrontCertificate named = bazarish::setup::frontSelfSigned(scratch.path() / "dns", stub);
     CHECK(namesSubject(named.certificate, "gw.example.org"));
     CHECK((fs::status(named.key).permissions() & fs::perms::others_read) == fs::perms::none);
+    const std::string pin = bazarish::tls::pinOfCertificate(named.certificate);
+    const std::string before = bazarish::readFileText(named.certificate);
+    const bazarish::setup::FrontCertificate again = bazarish::setup::frontSelfSigned(scratch.path() / "dns", hidden);
+    CHECK(bazarish::readFileText(again.certificate) != before);
+    CHECK(namesSubject(again.certificate, "203.0.113.7"));
+    CHECK(bazarish::tls::pinOfCertificate(again.certificate) == pin);
+    bazarish::writeFileAtomic(named.key, "not a key");
+    CHECK_THROWS(bazarish::setup::frontSelfSigned(scratch.path() / "dns", stub));
     const bazarish::setup::FrontCertificate byIp = bazarish::setup::frontSelfSigned(scratch.path() / "ip", hidden);
     CHECK(namesSubject(byIp.certificate, "203.0.113.7"));
     CHECK(!namesSubject(byIp.certificate, "gw.example.org"));

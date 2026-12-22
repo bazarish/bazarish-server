@@ -4,6 +4,8 @@
 
 #include <ServicePorts.hpp>
 
+#include <bazarish/Tls.hpp>
+
 #include <sys/wait.h>
 
 #include <cstdio>
@@ -50,7 +52,7 @@ void printUsage()
         "       bazarish-setup token <service>\n"
         "       bazarish-setup join <token>\n"
         "       bazarish-setup listen <service> <address>\n"
-        "       bazarish-setup gateway-link [<public address>]\n"
+        "       bazarish-setup gateway-link [<public address> [<certificate>]]\n"
         "       bazarish-setup gateway-invite\n"
         "       bazarish-setup gateway-admin-reset\n"
         "       bazarish-setup invite\n"
@@ -70,7 +72,9 @@ void printUsage()
         "join          links the services on this host with the one a token names.\n"
         "listen        moves the sockets other hosts reach onto this address.\n"
         "gateway-link  prints the link clients take for this gateway, after setting\n"
-        "              its public address when one is given.\n"
+        "              its public address when one is given. The PEM certificate the\n"
+        "              address shows goes into the link, and clients then take no other;\n"
+        "              its key must stay the same when it is renewed.\n"
         "gateway-invite  prints a one-time link that makes the account opening it\n"
         "              in the Bazarish app the gateway's administrator.\n"
         "gateway-admin-reset  forgets the gateway's administrator and prints an invite\n"
@@ -258,9 +262,10 @@ int dispatch(const std::vector<std::string>& args)
         restart(layout, setup::listenOn(layout, kindArgument(args.at(1)), args.at(2)));
         return 0;
     }
-    if (command == "gateway-link" && args.size() <= 2) {
-        if (args.size() == 2) {
-            restart(layout, setup::setGatewayAddress(layout, args.at(1)));
+    if (command == "gateway-link" && args.size() <= 3) {
+        if (args.size() >= 2) {
+            restart(layout, setup::setGatewayAddress(layout, args.at(1),
+                args.size() == 3 ? bazarish::tls::pinOfCertificate(args.at(2)) : std::string()));
         }
         std::printf("%s\n", setup::gatewayLink(layout).c_str());
         return 0;

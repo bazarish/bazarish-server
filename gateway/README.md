@@ -40,6 +40,7 @@ section, stops it at start with an error that names the key.
 | `listen` | Host and port. The front reaches it here; clients never do |
 | `basePath` | The path the gateway answers at: a slash, then lowercase hex digits. Mandatory |
 | `publicAddress` | Where the front answers clients, `http(s)://host[:port]` with no path; the host may be an IPv4 or `[IPv6]` address. Only builds the link the admin panel shows |
+| `publicPin` | The pin of the certificate the front shows there: SHA-256 XOR SHA3-256 of its public key's DER, in hex. It goes into the link, and a client of that link refuses any other certificate. Written by `bazarish-setup`; empty for a front whose key is not known or changes |
 | `state` | Where the router keeps its netDb, keys and tunnels and the gateway its own identity and sealing key; a session's torrents keep nothing on disk |
 | `reseed` | su3 archives a router with no peers starts from. Empty leaves the engine its built-in hosts |
 | `decoy.page`, `decoy.resource` | The length of a decoy answer, for a page and for a resource (asked with `?fast=true`): `maxBytes` and a list of `parts`, each a log-normal of `weight`, `medianBytes` and `sigma`. Every median lies between 1 and `maxBytes`. Unset: a page of median 30 KiB and sigma 1.0, a resource of median 15 KiB and sigma 1.5, both at most 1 MiB |
@@ -54,7 +55,7 @@ section, stops it at start with an error that names the key.
 | `admin` | The fingerprint of the account that manages the gateway from the app. Written when an invite is taken; empty until then |
 | `webListen` | Host and port of the management page. Left out, there is none |
 | `logLevel`, `i2p.logLevel` | The daemon's log level (`error`, `warn`, `info` or `debug`; `info` unless given) and the router's (`none`, `error`, `warn`, `info` or `debug`; `none` unless given) |
-| `serverName` | The `Server` header on the 404 |
+| `serverName` | The `Server` header of every answer |
 | `notFound` | A file whose contents are that 404. Empty serves nginx's own page |
 
 Make the path from the system's random source, and keep the file to the daemon:
@@ -127,7 +128,8 @@ listen on `[::]`. The gateway writes that request to
 `state/front.request`; `bazarish-gateway-front.path` runs
 `bazarish-setup front-apply` as root, which writes
 `/etc/nginx/conf.d/bazarish-gateway.conf`, gets the certificate, checks the
-config with `nginx -t`, reloads nginx and sets `publicAddress`. A refused request
+config with `nginx -t`, reloads nginx and sets `publicAddress` and `publicPin`. The
+certificate keeps its key when it is renewed or made again, so the link stays good. A refused request
 leaves the site that was there and is answered in `state/front.error`. The
 OpenRC packages have no path unit: run `bazarish-setup front-apply` there by
 hand.
@@ -137,8 +139,19 @@ hand.
 One Bazarish link carries where the gateway is and which key it holds:
 
 ```
-https://bazari.sh/#gateway?v=1&url=https://gateway.example<basePath>&fp=<fingerprint>
+https://bazari.sh/#gateway?v=1&url=https://gateway.example<basePath>&fp=<fingerprint>&pin=<pin>
 ```
+
+`pin` is there when `publicPin` is set. For a front of your own, name the certificate it
+shows, and keep its key at every renewal (`certbot --reuse-key`):
+
+```
+bazarish-setup gateway-link https://gateway.example /etc/letsencrypt/live/gateway.example/fullchain.pem
+```
+
+Without it the link works as well, but whoever can answer for that host name in the
+middle of the connection then learns the secret path. Setting another `publicAddress`
+in the panel or the app drops the pin.
 
 The client takes it in its settings, or from a message: tapping the link asks
 before putting the gateway into the settings, and the client checks it before

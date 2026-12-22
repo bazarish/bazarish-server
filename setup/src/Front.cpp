@@ -6,6 +6,7 @@
 #include <bazarish/Bytes.hpp>
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/PrivateFile.hpp>
+#include <bazarish/Tls.hpp>
 
 #include <openssl/bn.h>
 #include <openssl/evp.h>
@@ -221,6 +222,12 @@ std::string portSuffix(const int port)
     return suffix;
 }
 
+EVP_PKEY* readKey(const fs::path& path)
+{
+    const BioPtr bio(BIO_new_file(path.c_str(), "r"));
+    return bio ? PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, nullptr) : nullptr;
+}
+
 std::string coverBlock(const server::FrontSpec& spec, const FrontPaths& paths)
 {
     switch (spec.cover.value()) {
@@ -273,7 +280,20 @@ std::string serverHead(
     return site;
 }
 
-std::optional<server::FrontSpec> applyRequest(const Layout& layout, const fs::path& state,
+struct AppliedFront {
+    server::FrontSpec spec;
+    std::optional<FrontCertificate> certificate;
+};
+
+// A certificate got before keys were kept has to be got once more: certbot records the choice then.
+bool keepsKey(const FrontPaths& paths, const std::string& name)
+{
+    const std::optional<std::string> renewal
+        = siteText(paths.letsEncryptLive.parent_path() / "renewal" / (name + ".conf"));
+    return !renewal.has_value() || renewal->find("reuse_key = True") != std::string::npos;
+}
+
+std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& state,
     const server::FrontFiles& files, const FrontPaths& paths,
     const std::function<std::string(const server::FrontSpec&, const std::optional<FrontCertificate>&)>& siteOf)
 {
@@ -282,27 +302,29 @@ std::optional<server::FrontSpec> applyRequest(const Layout& layout, const fs::pa
         return std::nullopt;
     }
     const std::optional<std::string> before = siteText(paths.site);
-    std::optional<server::FrontSpec> applied;
+    std::optional<AppliedFront> applied;
     try {
         const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request)), files.role);
-        const std::optional<FrontCertificate> interim = spec.tls == server::FrontTls::eNone
+        std::optional<FrontCertificate> certificate = spec.tls == server::FrontTls::eNone
             ? std::nullopt
             : std::optional<FrontCertificate>(frontSelfSigned(paths.tlsDir, spec));
-        installSite(paths.site, siteOf(spec, interim));
+        installSite(paths.site, siteOf(spec, certificate));
         if (spec.tls == server::FrontTls::eLetsEncrypt) {
             fs::create_directories(paths.acmeRoot);
             runOrThrow("certbot certonly --webroot -w " + paths.acmeRoot.string() + " -d " + spec.name
-                    + " --non-interactive --agree-tos --register-unsafely-without-email --key-type ecdsa"
-                      " --keep-until-expiring --deploy-hook 'nginx -s reload'",
+                    + " --non-interactive --agree-tos --register-unsafely-without-email --key-type ecdsa --reuse-key"
+                    + (keepsKey(paths, spec.name) ? " --keep-until-expiring" : " --force-renewal")
+                    + " --deploy-hook 'nginx -s reload'",
                 "Let's Encrypt gave no certificate for " + spec.name
                     + ": its DNS must point here and port 80 be open (/var/log/letsencrypt)");
             const fs::path live = paths.letsEncryptLive / spec.name;
-            installSite(paths.site, siteOf(spec, FrontCertificate{live / "fullchain.pem", live / "privkey.pem"}));
+            certificate = FrontCertificate{live / "fullchain.pem", live / "privkey.pem"};
+            installSite(paths.site, siteOf(spec, certificate));
         }
         answer(layout, state, files.applied, server::frontSpecJson(spec).dump());
         dropFile(state / files.error);
         std::printf("the front is %s\n", server::frontAddress(spec).c_str());
-        applied = spec;
+        applied = AppliedFront{spec, certificate};
     } catch (const std::exception& error) {
         if (siteText(paths.site) != before) {
             putSite(paths.site, before);
@@ -356,9 +378,10 @@ std::string portalSite(const server::FrontSpec& spec, const std::string& portal,
 
 FrontCertificate frontSelfSigned(const fs::path& directory, const server::FrontSpec& spec)
 {
-    const PkeyPtr key(EVP_EC_gen(kCurve));
+    const FrontCertificate made{directory / kCertificateName, directory / kKeyName};
+    const PkeyPtr key(fs::exists(made.key) ? readKey(made.key) : EVP_EC_gen(kCurve));
     if (!key) {
-        throw std::runtime_error("front: cannot make a P-256 key");
+        throw std::runtime_error("front: no P-256 key at " + made.key.string());
     }
     const X509Ptr certificate(X509_new());
     if (!certificate || X509_set_version(certificate.get(), kVersionV3) != 1) {
@@ -395,7 +418,6 @@ FrontCertificate frontSelfSigned(const fs::path& directory, const server::FrontS
         throw std::runtime_error("front: cannot write the certificate");
     }
     fs::create_directories(directory);
-    const FrontCertificate made{directory / kCertificateName, directory / kKeyName};
     writeFileAtomic(made.certificate, memoryText(certificatePem.get()));
     writePrivateFile(made.key, memoryText(keyPem.get()));
     return made;
@@ -409,13 +431,15 @@ Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const F
         const std::string basePath = gateway.at("basePath").get<std::string>();
         const std::string upstream = server::hostPort(
             gateway.at("listen").at("host").get<std::string>(), gateway.at("listen").at("port").get<int>());
-        const std::optional<server::FrontSpec> applied = applyRequest(layout,
+        const std::optional<AppliedFront> applied = applyRequest(layout,
             stateUnder(layout, gateway.at("state").get<std::string>()), server::kGatewayFront, gatewayPaths,
             [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
                 return nginxSite(spec, basePath, upstream, certificate, gatewayPaths);
             });
         if (applied.has_value()) {
-            setGatewayAddress(layout, server::frontAddress(*applied));
+            setGatewayAddress(layout, server::frontAddress(applied->spec),
+                applied->certificate.has_value() ? tls::pinOfCertificate(applied->certificate->certificate)
+                                                 : std::string());
         }
     }
     if (installed(layout, Kind::eServerService)) {
@@ -423,7 +447,7 @@ Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const F
             = stateUnder(layout, configJson(layout, Kind::eServerService).at("state").get<std::string>());
         const std::optional<std::string> previous = siteText(state / server::kPortalFront.applied);
         const std::string upstream = portalUpstream(layout);
-        const std::optional<server::FrontSpec> applied = applyRequest(layout, state, server::kPortalFront,
+        const std::optional<AppliedFront> applied = applyRequest(layout, state, server::kPortalFront,
             portalPaths, [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
                 return portalSite(spec, upstream, certificate, portalPaths);
             });
@@ -431,7 +455,7 @@ Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const F
             const std::string before = previous.has_value()
                 ? server::frontAddress(server::frontSpecFrom(parseJson(*previous), server::FrontRole::ePortal))
                 : std::string();
-            changed.merge(setPortalAddress(layout, server::frontAddress(*applied), before));
+            changed.merge(setPortalAddress(layout, server::frontAddress(applied->spec), before));
         }
     }
     return changed;

@@ -42,6 +42,7 @@ struct Settings {
     std::string basePath;
     // Where clients reach the front: "https://host[:port]", no path. Empty: not told yet.
     std::string publicAddress;
+    std::string publicPin;
     std::filesystem::path stateDir;
     std::vector<std::string> reseedUrls;
     shape::LogNormalMixture decoyPage = defaultDecoyPage();

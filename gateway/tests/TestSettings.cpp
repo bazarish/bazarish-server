@@ -49,6 +49,7 @@ const char* kWhole = R"({
     "serverName": "caddy",
     "notFound": "",
     "publicAddress": "https://gate.example",
+    "publicPin": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "sessionTtlSeconds": 120,
     "i2p": { "privacy": "max", "logLevel": "warn" },
     "logLevel": "debug",
@@ -76,6 +77,8 @@ try {
     CHECK(whole.decoyResource.max == 8192);
     CHECK(whole.decoyResource.parts.front().sigma == 1.2);
     CHECK(whole.serverName == "caddy");
+    CHECK(whole.publicPin == std::string(64, 'd'));
+    CHECK(clientLink(whole, "f").ends_with("&pin=" + whole.publicPin));
     CHECK(whole.sessionTtlSeconds == 120);
     CHECK(whole.tunnelPrivacy == i2p::Privacy::eMax);
     CHECK(whole.streamPool == 0);

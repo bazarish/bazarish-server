@@ -116,13 +116,13 @@ the seed never travels. What the operator holds is bounded by the day:
 
 | | |
 |---|---|
-| Transport | One WebSocket, over `https` or plain `http`, to a host named by a name, an IPv4 address or an `[IPv6]` address. TLS, where there is any, is cover: its certificate is not checked |
-| TLS | The client's handshake is a browser's: Chrome's ClientHello (GREASE, extension order drawn per connection, ECH GREASE, brotli certificate compression, X25519MLKEM768, Trust Anchor IDs). A WebSocket offers ALPN `http/1.1` alone, a decoy connection `h2,http/1.1` with ALPS, as Chrome does; the front answers `http/1.1`, and a client refuses a front that chooses `h2`. Sessions resume per host and port. The certificate is ECDSA or RSA, which Chrome's signature algorithms cover |
+| Transport | One WebSocket, over `https` or plain `http`, to a host named by a name, an IPv4 address or an `[IPv6]` address. TLS, where there is any, is cover, and nothing in the channel rests on it. When the link carries a `pin`, the client checks the front's certificate against it in the handshake, before it sends the request that holds the secret path, and ends the connection on another one |
+| TLS | The client's handshake is a browser's: Chrome's ClientHello (GREASE, extension order drawn per connection, ECH GREASE, brotli certificate compression, X25519MLKEM768, Trust Anchor IDs). A WebSocket offers ALPN `http/1.1` alone, a decoy connection `h2,http/1.1` with ALPS, as Chrome does; the front answers `http/1.1`, and a client refuses a front that chooses `h2`. Sessions resume per host, port and pin. The certificate is ECDSA or RSA, which Chrome's signature algorithms cover |
 | Frames | Binary only. A text frame closes the socket with 1003 |
 | Server authentication | The gateway's own hybrid key. The link carries its fingerprint, and the gateway proves it in the handshake (The channel, below) |
-| Client authentication | The secret path. A client is given the gateway in one link, `https://bazari.sh/#gateway?v=1&url=<secret URL>&fp=<fingerprint>` |
+| Client authentication | The secret path. A client is given the gateway in one link, `https://bazari.sh/#gateway?v=1&url=<secret URL>&fp=<fingerprint>`, with `&pin=<pin>` when the front's certificate is known: 64 lowercase hex digits, SHA-256 XOR SHA3-256 of its SubjectPublicKeyInfo in DER. A link with a `pin` that does not read, or with one over plain `http`, is refused |
 | Headers | None of this protocol's own. The client sends Chrome's upgrade request: its headers, in its order, with a User-Agent of the platform the client runs on |
-| Keepalive | The client pings once it has sent nothing or heard nothing for a wait drawn uniformly, afresh each time either side sends, in `kForegroundKeepaliveMin`..`kForegroundKeepaliveMax` while the app is in front and its screen is on, else in `kBackgroundKeepaliveMin`..`kBackgroundKeepaliveMax`; the wait is drawn again when that changes; a ping not answered within `kPongTimeout` ends the socket. The gateway never pings: it answers pings and closes a socket it has heard nothing on for `kSilenceLimit` |
+| Keepalive | The client probes once it has sent nothing or heard nothing for a wait drawn uniformly, afresh each time either side sends, in `kForegroundKeepaliveMin`..`kForegroundKeepaliveMax` while the app is in front and its screen is on, else in `kBackgroundKeepaliveMin`..`kBackgroundKeepaliveMax`; the wait is drawn again when that changes; a probe is a filler record that asks for an answer (Padding), and nothing heard within `kProbeTimeout` of it ends the socket. The gateway never probes: it answers a probe at once with a filler of its own and closes a socket it has heard nothing on for `kSilenceLimit`. Neither end sends WebSocket pings |
 
 ### Getting in, and not getting in
 
@@ -135,10 +135,10 @@ nearly right is an oracle, and an oracle turns a secret path into a search.
 template, in one time, for every request that is not on its path, and it does
 not rely on anything in front of it to have refused first.
 
-Two requests are refused before the path is looked at, alike on every path: a
-request target over 8 KiB gets a 414, and a cross-site write (a `POST` with
-`Sec-Fetch-Site: cross-site`) a 403 with a JSON error body. Neither tells where
-the gateway is; both tell a prober what answers on the host.
+A request target over 8 KiB and a cross-site write (a `POST` with
+`Sec-Fetch-Site: cross-site`) are refused before the path is looked at, on every
+path alike, with that same 404. Every answer, the WebSocket upgrade included,
+carries the configured `Server` header.
 
 Everything that is not the gateway is the **operator's front**, and it can be
 whatever they like - a real site, a holding page, a `proxy_pass` to somebody
@@ -146,7 +146,7 @@ else's site entirely. The gateway occupies one unguessable path on a host that
 is otherwise honestly whatever it claims to be.
 
 Over plain `http` the path is in the request line for anybody on the wire to
-read, and over `https` whose certificate nobody checks, for anybody who sits in
+read, and over `https` by a link without a `pin`, for anybody who sits in
 the middle. The path lets its holder **use** the gateway; it does not let anybody read a session, which the channel below keeps to the
 two ends.
 
@@ -190,7 +190,7 @@ plaintext of a record is:
 
 | Bytes | Field |
 |---|---|
-| 1 | Flags. Bit 0: the client is active (Cover). The other bits are zero, and the gateway sends zero |
+| 1 | Flags. Bit 0: the client is active (Cover). Bit 1: a probe, which the other end answers at once with a filler. The other bits are zero, and the gateway sends zero |
 | 2 | The frame's length, big-endian |
 | that length | The frame |
 | 2 and the length they name, again | Further frames, on a media socket only (Media pacing) |
@@ -286,8 +286,10 @@ own keepalive, an empty datagram every 500 ms of silence, travels end to end
 over I2P, tells the far end the call is alive, and is carried in a slot like
 any other datagram.
 
-A keepalive ping carries the same flags in its first byte, then zero bytes up to a length drawn uniformly up to `kMaxPingPayloadBytes`; the pong echoes it. The gateway keeps the last
-flags a session's client sent in a record or a ping: while they say idle, it
+A probe and its answer are fillers whose lengths are drawn, each on its own, as
+that of a record with a frame under the floor is, so a socket kept alive looks
+like one that carries a status or a mail wait. The gateway keeps the last flags a
+session's client sent in a record: while they say idle, it
 sends `endpoint-status` only when `ready` changes, and the counts that changed
 meanwhile follow once the client is active again.
 
@@ -488,7 +490,7 @@ source of random bytes only for whoever already holds its path.
 ### Idle: one quiet socket
 
 While idle the client keeps one WebSocket and does nothing to it: no decoys, no
-replacement of the socket, a ping only after a drawn wait of silence, and
+replacement of the socket, a probe only after a drawn wait of silence, and
 `endpoint-status` only when `ready` changes. A dead socket is found when the
 device moves to another network - the platform says so: Android's network
 callback, Qt's `QNetworkInformation` on a desktop, a change of reachability or of
@@ -1269,12 +1271,11 @@ Both sides agree, so there is nothing to refuse.
 | `kStorageChunkBytes` | 16347 | `kMaxFrameBytes` less the frame header and the host id, info hash and offset a `storage-write` carries: the most one storage frame moves |
 | `kInboundQueue` | 8 | Unaccepted inbound streams per endpoint before the client resets the oldest |
 | `kDatagramQueue` | 64 | Received datagrams held per endpoint, at either end |
-| `kForegroundKeepaliveMin`, `kForegroundKeepaliveMax` | 30 s, 70 s | The range the silence before a ping is drawn in while the app is in front: a silently lost link shows within about a minute and a half |
+| `kForegroundKeepaliveMin`, `kForegroundKeepaliveMax` | 30 s, 70 s | The range the silence before a probe is drawn in while the app is in front: a silently lost link shows within about a minute and a half |
 | `kBackgroundKeepaliveMin`, `kBackgroundKeepaliveMax` | 120 s, 240 s | The range in the background, under the five minutes a mobile carrier's NAT keeps a silent TCP flow |
-| `kMaxPingPayloadBytes` | 125 | RFC 6455 5.5: the most a control frame carries |
-| `kPongTimeout` | 15 s | A ping unanswered this long is a dead socket |
-| `kSilenceMargin` | 10 s | Room for a ping drawn at `kBackgroundKeepaliveMax` to reach the gateway |
-| `kSilenceLimit` | 265 s | `kBackgroundKeepaliveMax` + `kPongTimeout` + `kSilenceMargin`: the gateway closes a socket it has heard nothing on for this long |
+| `kProbeTimeout` | 15 s | A probe unanswered this long is a dead socket |
+| `kSilenceMargin` | 10 s | Room for a probe drawn at `kBackgroundKeepaliveMax` to reach the gateway |
+| `kSilenceLimit` | 265 s | `kBackgroundKeepaliveMax` + `kProbeTimeout` + `kSilenceMargin`: the gateway closes a socket it has heard nothing on for this long |
 | `kRecordPadFloor`, `kRecordPadCeiling` | 1536, 4096 | The range a padded record's plaintext is drawn in |
 | `kRecordPadMedian`, `kRecordPadSigma` | 1800, 0.5 | The log-normal it is drawn from |
 | `kBulkPadMedian`, `kBulkPadSigma`, `kBulkPadMax` | 256, 1.0, 4096 | The padding added to a frame longer than the ceiling |
@@ -1318,7 +1319,7 @@ Both sides agree, so there is nothing to refuse.
    TLS tickets, and sends control before unattached stream data on the main one.
 5. The client asks `capabilities().proxy` before it calls `setSocksProxy` when
    it builds its router.
-6. Activity, bursts, a control socket replaced at a burst's start, pings only
+6. Activity, bursts, a control socket replaced at a burst's start, probes only
    after silence: the client's own business, the gateway only answers. Padding
    and media pacing are done by both ends.
 7. The status view distinguishes three backends: under a gateway it names the

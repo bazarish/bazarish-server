@@ -267,15 +267,22 @@ void checkHosts(const fs::path& root)
     CHECK(bazarish::setup::configJson(coreHost, Kind::eAdminPanel).at("services").size() == 5);
 
     CHECK_THROWS(bazarish::setup::gatewayLink(gatewayHost));
-    CHECK_THROWS(bazarish::setup::setGatewayAddress(gatewayHost, "gw.example/path"));
-    CHECK(bazarish::setup::setGatewayAddress(gatewayHost, kGatewayFront)
+    CHECK_THROWS(bazarish::setup::setGatewayAddress(gatewayHost, "gw.example/path", {}));
+    CHECK(bazarish::setup::setGatewayAddress(gatewayHost, kGatewayFront, {})
         == bazarish::setup::Changed{Kind::eGateway});
     const nlohmann::json gateway = bazarish::setup::configJson(gatewayHost, Kind::eGateway);
     CHECK(bazarish::setup::gatewayLink(gatewayHost)
         == bazarish::gatewayLink(kGatewayFront + gateway.at("basePath").get<std::string>(),
-            fingerprintOf(gatewayHost, Kind::eGateway)));
+            fingerprintOf(gatewayHost, Kind::eGateway), {}));
     CHECK(bazarish::setup::status(gatewayHost).at(0).at("link")
         == bazarish::setup::gatewayLink(gatewayHost));
+
+    const std::string pin(64, 'c');
+    CHECK_THROWS(bazarish::setup::setGatewayAddress(gatewayHost, "http://gw.example", pin));
+    CHECK(!bazarish::setup::setGatewayAddress(gatewayHost, kGatewayFront, pin).empty());
+    CHECK(bazarish::setup::gatewayLink(gatewayHost).ends_with("&pin=" + pin));
+    CHECK(!bazarish::setup::setGatewayAddress(gatewayHost, "https://moved.example", {}).empty());
+    CHECK(bazarish::setup::gatewayLink(gatewayHost).find("pin=") == std::string::npos);
 }
 
 void checkPortalAddress(const fs::path& root)

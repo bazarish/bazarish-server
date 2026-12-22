@@ -7,6 +7,7 @@
 #include <bazarish/I2p.hpp>
 #include <bazarish/Links.hpp>
 #include <bazarish/PrivateFile.hpp>
+#include <bazarish/Tls.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -29,7 +30,7 @@ constexpr const char* kNginxNotFound = "<html>\r\n"
 
 using KnownKeys = std::span<const std::string_view>;
 
-constexpr std::string_view kTopKeys[] = {"listen", "basePath", "publicAddress", "state", "reseed", "decoy",
+constexpr std::string_view kTopKeys[] = {"listen", "basePath", "publicAddress", "publicPin", "state", "reseed", "decoy",
     "operators", "opsListen", "opsClients", "direct", "server", "i2p", "pools", "admin", "webListen",
     "sessionTtlSeconds", "logLevel", "notFound", "serverName"};
 constexpr std::string_view kEndpointKeys[] = {"host", "port"};
@@ -145,7 +146,7 @@ std::string clientLink(const Settings& settings, const std::string& fingerprint)
     if (settings.publicAddress.empty()) {
         return {};
     }
-    return gatewayLink(settings.publicAddress + settings.basePath, fingerprint);
+    return gatewayLink(settings.publicAddress + settings.basePath, fingerprint, settings.publicPin);
 }
 
 std::vector<DirectRoute> directRoutesFrom(const nlohmann::json& list)
@@ -202,6 +203,10 @@ Settings Settings::from(const ConfigView& config)
             "\"basePath\" is mandatory: a slash and then lowercase hex digits only");
     }
     settings.publicAddress = publicAddressFrom(config.text("publicAddress"));
+    settings.publicPin = config.text("publicPin");
+    if (!settings.publicPin.empty() && !tls::isPin(settings.publicPin)) {
+        throw std::runtime_error("\"publicPin\" is the pin of the front's certificate: 64 lowercase hex digits");
+    }
     settings.stateDir = std::filesystem::path(config.text("state"));
     if (settings.stateDir.empty()) {
         throw std::runtime_error("\"state\" is mandatory: the router keeps everything under it");

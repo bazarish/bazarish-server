@@ -96,7 +96,7 @@ installed server, in a throwaway Debian container.
 | `token <service>` | one line with what another host needs of this service |
 | `join <token>` | links the services here with the one the token names |
 | `listen <service> <address>` | moves the sockets other hosts dial onto an address of this host |
-| `gateway-link [<public address>]` | the link clients take for this gateway |
+| `gateway-link [<public address> [<certificate>]]` | the link clients take for this gateway; with the front's PEM certificate named, clients refuse any other (`gateway/README.md`) |
 
 `<service>` is `server-core`, `server-service`, `facade`, `admin-panel` or `gateway`.
 A command that changes a service restarts it when it is enabled, under systemd or OpenRC.

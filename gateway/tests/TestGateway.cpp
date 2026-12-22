@@ -91,6 +91,9 @@ private:
     std::vector<std::string> lines_;
 };
 
+constexpr int kProbes = 16;
+const auth::Headers kCrossSite = {{"Sec-Fetch-Site", "cross-site"}};
+
 struct Answer {
     unsigned status = 0;
     std::string body;
@@ -210,6 +213,15 @@ try {
 
     CHECK(request(port, "GET", std::string(kPath) + kHealthPath).body == stranger.body);
 
+    const std::string longTarget = "/" + std::string(http::Server::Options{}.maxTargetBytes, 'z');
+    for (const Answer& refused : {request(port, "GET", longTarget), request(port, "POST", "/", kCrossSite),
+             request(port, "POST", kPath, kCrossSite)}) {
+        CHECK(refused.status == stranger.status);
+        CHECK(refused.body == stranger.body);
+        CHECK(refused.contentType == stranger.contentType);
+        CHECK(refused.server == stranger.server);
+    }
+
     const std::string opsPin = tls::selfSigned(settings.stateDir).pin;
     CHECK(askOps(settings.opsPort, opsPin).status == 403);
     const Identity stranger2 = Identity::generate();
@@ -327,6 +339,25 @@ try {
     }));
     nonsense.socket.reset();
 
+    {
+        Seat probingSeat;
+        Dialled probing = dial(io, port, kPath, fingerprint, probingSeat, false);
+        CHECK(probing.socket != nullptr);
+        shape::SystemRandom random;
+        std::set<std::size_t> answerLengths;
+        for (int asked = 0; asked < kProbes; ++asked) {
+            writeRaw(*probing.socket, probing.records->seal(idleRecord(kRecordAsks, random)));
+            const Bytes answer = readRaw(*probing.socket);
+            answerLengths.insert(answer.size());
+            const std::optional<Bytes> opened = probing.records->open(answer);
+            CHECK(opened.has_value());
+            const std::optional<RecordBody> body = unpadRecord(*opened);
+            CHECK(body.has_value() && isFiller(*body) && body->flags == 0);
+        }
+        CHECK(answerLengths.size() > 1);
+        writeRaw(*probing.socket, probing.records->seal(idleRecord(0, random)));
+        CHECK(greet(probing)["type"] == static_cast<int>(FrameType::eReady));
+    }
     Seat unsealed;
     Dialled forgedRecord = dial(io, port, kPath, fingerprint, unsealed, false);
     CHECK(forgedRecord.socket != nullptr);

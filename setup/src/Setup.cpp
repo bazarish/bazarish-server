@@ -563,13 +563,18 @@ Changed listenOn(const Layout& layout, const Kind kind, const std::string& addre
     return edits.done();
 }
 
-Changed setGatewayAddress(const Layout& layout, const std::string& address)
+Changed setGatewayAddress(const Layout& layout, const std::string& address, const std::string& pin)
 {
     if (address.empty()) {
         throw std::invalid_argument("a gateway's public address is http(s)://host[:port]");
     }
+    const std::string checked = gateway::publicAddressFrom(address);
+    if (!pin.empty() && !checked.starts_with("https://")) {
+        throw std::invalid_argument("a certificate goes with an https address");
+    }
     Edits edits(layout);
-    edits.set(Kind::eGateway, {"publicAddress"}, gateway::publicAddressFrom(address));
+    edits.set(Kind::eGateway, {"publicPin"}, pin);
+    edits.set(Kind::eGateway, {"publicAddress"}, checked);
     return edits.done();
 }
 
@@ -627,7 +632,8 @@ std::string gatewayLink(const Layout& layout)
     }
     const std::string fingerprint
         = server::loadOrCreateIdentity(config.at(kState).get<std::string>()).fingerprint();
-    return bazarish::gatewayLink(address + config.at("basePath").get<std::string>(), fingerprint);
+    return bazarish::gatewayLink(address + config.at("basePath").get<std::string>(), fingerprint,
+        config.value("publicPin", std::string()));
 }
 
 nlohmann::json status(const Layout& layout)

@@ -67,7 +67,7 @@ Changed join(const Layout& layout, const Peer& peer);
 // Moves the sockets other hosts dial onto this address, and the links of the services here with them.
 Changed listenOn(const Layout& layout, Kind kind, const std::string& address);
 
-Changed setGatewayAddress(const Layout& layout, const std::string& address);
+Changed setGatewayAddress(const Layout& layout, const std::string& address, const std::string& pin);
 std::string gatewayLink(const Layout& layout);
 // Frees the gateway for the next account an invite brings in.
 Changed resetGatewayAdmin(const Layout& layout);

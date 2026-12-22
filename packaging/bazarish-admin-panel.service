@@ -10,6 +10,7 @@ Group=bazarish
 ExecStart=/usr/lib/bazarish-admin-panel/bazarish-admin-panel --config /etc/bazarish/admin-panel.json
 Restart=on-failure
 RestartSec=5
+LimitNOFILE=65536
 
 # The daemon keeps its state here and writes the settings it is given into its config.
 StateDirectory=bazarish

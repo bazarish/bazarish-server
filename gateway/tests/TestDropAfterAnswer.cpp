@@ -8,6 +8,8 @@
 #include <bazarish/I2p.hpp>
 #include <bazarish/Tls.hpp>
 
+#include <sys/resource.h>
+
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -24,6 +26,7 @@ constexpr const char* kPath = "/a41f7d2c9e60";
 constexpr const char* kServerDest = "fkc4nkqn6k2bwrqsgbabnkyx4g5s2cp3nvnrdnkqxz4bzcbzrfaa.b32.i2p";
 constexpr std::chrono::seconds kWait{10};
 constexpr int kExchanges = 400;
+constexpr rlim_t kDescriptors = 256;
 constexpr std::size_t kAnswerBytes = 300;
 constexpr const char* kHeaderEnd = "\r\n\r\n";
 
@@ -31,6 +34,9 @@ constexpr const char* kHeaderEnd = "\r\n\r\n";
 
 int main()
 try {
+    // Streams the gateway never lets go of run out of these long before the last exchange.
+    const rlimit few{kDescriptors, kDescriptors};
+    CHECK(::setrlimit(RLIMIT_NOFILE, &few) == 0);
     const testutil::ScratchDir scratch("gateway-drop-after-answer-test");
     const std::filesystem::path& root = scratch.path();
     std::filesystem::create_directories(root);

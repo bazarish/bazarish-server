@@ -994,11 +994,14 @@ that does not hold reads as `failed` and its files never take their place.
   again with the same keys and adds their torrents again. A destination already
   running torrents for this session or for another one with a control socket is
   `refused`; one running for a session without a control socket stops there and
-  opens here.
+  opens here. Keys that do not sign for their own destination, or a delegation
+  its destination did not sign, are `refused` before any of that.
 - A session runs at most `kMaxTorrentHostsPerSession` hosts and
   `kMaxTorrentsPerSession` torrents across them; a `torrents-open` names at most
   `kMaxTorrentTrackers` trackers, and a `torrent-add` or `torrent-connect` at most
-  `kMaxTorrentPeers` peers. One more is `refused`. At most 16 of a session's
+  `kMaxTorrentPeers` peers. One more is `refused`. A torrent whose pieces are
+  longer than 16 MiB is `refused` at `torrent-add`; one named by its hash alone
+  is dropped and reported `failed` once its info shows such pieces. At most 16 of a session's
   torrent frames wait for the gateway at once; one more is `refused`.
 - `torrent-add` carries `whole: true` when every file of the torrent is already
   with the client. The gateway then seeds it without reading it first. With

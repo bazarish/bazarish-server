@@ -33,6 +33,8 @@ constexpr const char* kPath = "/5c1f02e9b7a4";
 constexpr std::size_t kPieceBytes = 64 * 1024;
 // Several pieces and a short last one.
 constexpr std::size_t kFileBytes = 5 * kPieceBytes + 1234;
+constexpr std::size_t kLongPieceBytes = 32 * 1024 * 1024;
+constexpr char kPiecesTooLong[] = "pieces are longer than a gateway holds";
 // The torrents meet over I2P itself, as no gateway shortcut joins two of them.
 constexpr std::chrono::milliseconds kReadyLimit{300000};
 constexpr std::chrono::milliseconds kTransferLimit{300000};
@@ -341,6 +343,47 @@ try {
         CHECK(fetchedFrom(*hers, hash, his->host()) == std::set<std::string>{his->host()});
         CHECK(testutil::waitFor([&]() { return read(fetched) == plain; }));
         std::printf("TestGatewayTorrents: a gateway fetches a torrent by its hash alone, from the seed it names\n");
+    }
+
+    {
+        const Bytes plain = randomBytes(kFileBytes, random);
+        const std::filesystem::path seeded = root / "bob-seeds" / "long.bin";
+        write(seeded, plain);
+        const Bytes torrent = torrentOf("long.bin", plain, kLongPieceBytes);
+        const i2p::TorrentHash hash = i2p::readTorrentFile(torrent).infoHash;
+        i2p::TorrentAdd fetch;
+        fetch.torrentFile = torrent;
+        fetch.infoHash = hash;
+        fetch.dataPath = root / "alice-got" / "long.bin";
+        bool refused = false;
+        try {
+            hers->add(fetch);
+        } catch (const std::runtime_error& error) {
+            refused = std::string(error.what()).find(kPiecesTooLong) != std::string::npos;
+        }
+        CHECK(refused);
+        std::printf("TestGatewayTorrents: a gateway refuses a torrent whose pieces are too long\n");
+
+        i2p::TorrentAdd share;
+        share.torrentFile = torrent;
+        share.infoHash = hash;
+        share.dataPath = seeded;
+        his->add(share);
+        i2p::TorrentAdd byHash;
+        byHash.infoHash = hash;
+        byHash.name = "long.bin";
+        byHash.dataPath = root / "alice-got" / "long-by-hash.bin";
+        byHash.peers = {his->host()};
+        hers->add(byHash);
+        CHECK(testutil::waitFor([&]() {
+            for (const i2p::TorrentState& state : hers->states()) {
+                if (state.infoHash == hash && state.phase == i2p::TorrentPhase::eFailed) {
+                    return state.error.find(kPiecesTooLong) != std::string::npos;
+                }
+            }
+            return false;
+        }, kTransferLimit));
+        std::printf("TestGatewayTorrents: a gateway drops a torrent fetched by hash once its pieces show too long\n");
     }
 
     hers->stop();

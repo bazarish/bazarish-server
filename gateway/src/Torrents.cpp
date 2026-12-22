@@ -17,6 +17,8 @@ namespace {
 
 constexpr char kHostLabel[] = "Gateway torrents";
 constexpr char kInfoOverJoined[] = "the torrent's info is longer than a gateway carries";
+constexpr char kPiecesTooLong[] = "the torrent's pieces are longer than a gateway holds";
+constexpr std::size_t kMaxPieceBytes = 16 * 1024 * 1024;
 constexpr std::size_t kListSeparatorBytes = 1;
 constexpr std::chrono::seconds kSeedSearchPeriod{5};
 constexpr std::size_t kMaxWaitingFramesPerSession = 16;
@@ -479,6 +481,9 @@ void SessionTorrents::add(Host& host, const std::uint32_t hostId, const nlohmann
     i2p::TorrentAdd add;
     if (body.contains("torrent")) {
         add.torrentFile = fromBase64(body.at("torrent").get<std::string>());
+        if (i2p::readTorrentFile(add.torrentFile).pieceLength > kMaxPieceBytes) {
+            throw ProtocolError(Fault::eRefused, kPiecesTooLong);
+        }
     }
     add.infoHash = i2p::torrentHashFromText(body.at("infohash").get<std::string>());
     add.name = body.value("name", std::string());
@@ -660,7 +665,7 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
         nlohmann::json state;
     };
     std::vector<WithInfo> withInfo;
-    std::vector<i2p::TorrentHash> overJoined;
+    std::vector<i2p::TorrentHash> dropped;
     for (i2p::TorrentState& state : states) {
         std::optional<nlohmann::json> carried;
         if (state.length > 0 && told.count(state.infoHash) == 0) {
@@ -668,10 +673,14 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
             if (!torrentFile.empty()) {
                 nlohmann::json with = torrentStateJson(state);
                 with["torrent"] = toBase64(torrentFile);
-                if (envelope + with.dump().size() > kMaxJoinedBytes) {
+                if (i2p::readTorrentFile(torrentFile).pieceLength > kMaxPieceBytes) {
+                    state.phase = i2p::TorrentPhase::eFailed;
+                    state.error = kPiecesTooLong;
+                    dropped.push_back(state.infoHash);
+                } else if (envelope + with.dump().size() > kMaxJoinedBytes) {
                     state.phase = i2p::TorrentPhase::eFailed;
                     state.error = kInfoOverJoined;
-                    overJoined.push_back(state.infoHash);
+                    dropped.push_back(state.infoHash);
                 } else {
                     carried = std::move(with);
                 }
@@ -707,7 +716,7 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
         if (documentText == host->sentDocument) {
             return;
         }
-        if (!presence.active && telling.empty() && overJoined.empty() && progressText == host->sentProgress) {
+        if (!presence.active && telling.empty() && dropped.empty() && progressText == host->sentProgress) {
             return;
         }
     }
@@ -715,11 +724,11 @@ void SessionTorrents::pushHost(const std::uint32_t id, const std::shared_ptr<Hos
     if (!std::all_of(frames.begin(), frames.end(), send_)) {
         return;
     }
-    for (const i2p::TorrentHash& hash : overJoined) {
+    for (const i2p::TorrentHash& hash : dropped) {
         host->host->remove(hash, false);
     }
     const std::lock_guard<std::mutex> lock(mutex_);
-    for (const i2p::TorrentHash& hash : overJoined) {
+    for (const i2p::TorrentHash& hash : dropped) {
         host->torrents.erase(hash);
     }
     if (generation != generation_) {
@@ -839,6 +848,9 @@ void Torrents::open(const std::shared_ptr<SessionTorrents>& torrents, const Fram
             return;
         }
         const i2p::Keys keys = i2p::Keys::fromBlob(fromBase64(body.at("keys").get<std::string>()));
+        if (!keys.signsAsIdentity()) {
+            throw ProtocolError(Fault::eRefused, "the keys do not sign for their destination");
+        }
         const std::string address = i2p::routingHost(keys.publicBase64(), false);
         if (torrents->hostAt(address).has_value()) {
             throw ProtocolError(Fault::eRefused, "that destination already runs torrents on this session");

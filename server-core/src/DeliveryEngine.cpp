@@ -93,7 +93,9 @@ DeliveryEngine::Outcome DeliveryEngine::deliver(
             return fail(ErrorCode::eContactRequestTooLarge,
                 "contact request exceeds " + std::to_string(kMaxContactRequestBytes) + " bytes");
         }
-    } else if (!storage_.hasPass(mailbox, keyDigest(pass))) {
+    } else if (!storage_.hasPass(mailbox, keyDigest(pass))
+        // A pass registered by an older client is kept under its SHA-256.
+        && !storage_.renamePass(mailbox, sha256(pass), keyDigest(pass))) {
         bazarish::log::debug("delivery refused: a pass unknown for {} on {}",
             bazarish::log::redact(mailbox), bazarish::log::redact(owner));
         return fail(ErrorCode::eDeliveryRejected, "delivery rejected");

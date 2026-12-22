@@ -208,9 +208,17 @@ try {
     {
         const Bytes older = deliveryPass(randomBytes(kDeliverySecretSize), std::string(52, 'c'));
         CHECK(storage.registerPasses(alice, {sha256(older)}, kMaxPassesPerMailbox));
-        const Pending sealed = makeSealed(sealingPublic, "content", alice, "fmsg-older", older);
-        CHECK(!roundTrip(engine, sealed, payload, alice).delivered);
-        CHECK(storage.revokePasses(alice, {sha256(older)}) == 1);
+        const std::size_t held = storage.passCount(alice);
+        for (const char* const id : {"fmsg-older", "fmsg-older-again"}) {
+            const Pending sealed = makeSealed(sealingPublic, "content", alice, id, older);
+            CHECK(roundTrip(engine, sealed, payload, alice).delivered);
+            CHECK(storage.passCount(alice) == held);
+            CHECK(storage.hasPass(alice, deliveryPassHandle(older)));
+            CHECK(!storage.hasPass(alice, sha256(older)));
+        }
+        CHECK(storage.revokePasses(alice, {deliveryPassHandle(older)}) == 1);
+        const Pending revoked = makeSealed(sealingPublic, "content", alice, "fmsg-older-revoked", older);
+        CHECK(!roundTrip(engine, revoked, payload, alice).delivered);
     }
 
     {

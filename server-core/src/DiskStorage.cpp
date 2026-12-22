@@ -377,6 +377,22 @@ bool DiskStorage::hasPass(const std::string& user, const Bytes& handle)
     return fs::exists(userDir(user) / "passes" / toHex(handle), error) && !error;
 }
 
+bool DiskStorage::renamePass(const std::string& user, const Bytes& from, const Bytes& to)
+{
+    requireFingerprint(user);
+    if (from.size() != bazarish::kDeliveryPassSize || to.size() != bazarish::kDeliveryPassSize) {
+        return false;
+    }
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const fs::path dir = userDir(user) / "passes";
+    if (!fs::exists(dir / toHex(from))) {
+        return false;
+    }
+    fs::rename(dir / toHex(from), dir / toHex(to));
+    syncDirectory(dir);
+    return true;
+}
+
 std::size_t DiskStorage::passCount(const std::string& user)
 {
     requireFingerprint(user);

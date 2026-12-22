@@ -80,6 +80,7 @@ public:
     bool registerPasses(
         const std::string& user, const std::vector<Bytes>& handles, std::size_t cap);
     bool hasPass(const std::string& user, const Bytes& handle);
+    bool renamePass(const std::string& user, const Bytes& from, const Bytes& to);
     std::size_t passCount(const std::string& user);
     std::size_t revokePasses(const std::string& user, const std::vector<Bytes>& handles);
 

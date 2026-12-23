@@ -432,16 +432,7 @@ void HttpApi::registerRoutes()
             sendHtml(response, setupPage(error.what()), 401);
             return;
         }
-        try {
-            for (const nlohmann::json& failures :
-                syncedServices(settings_->get().services, identity_, credential_)) {
-                for (const nlohmann::json& failure : failures) {
-                    bazarish::log::warn("services not linked: {}", failure.get<std::string>());
-                }
-            }
-        } catch (const std::exception& error) {
-            bazarish::log::warn("the services were not written: {}", error.what());
-        }
+        linkServices();
     }));
 
     http_->get("/login", filled([this, signedIn](
@@ -1091,6 +1082,7 @@ int HttpApi::bindManage()
             if (settings_->addAdmin(fingerprint)) {
                 bazarish::log::info(
                     "{} administers this panel now", bazarish::log::redact(fingerprint));
+                linkServices();
             }
             sendJson(response, nlohmann::json{{"ok", true}, {"you", fingerprint}});
         } catch (const std::exception& error) {
@@ -1103,6 +1095,19 @@ int HttpApi::bindManage()
         throw std::runtime_error("cannot open the loopback listener behind the management address");
     }
     return port;
+}
+
+void HttpApi::linkServices()
+{
+    try {
+        for (const nlohmann::json& failures : syncedServices(settings_->get().services, identity_, credential_)) {
+            for (const nlohmann::json& failure : failures) {
+                bazarish::log::warn("services not linked: {}", failure.get<std::string>());
+            }
+        }
+    } catch (const std::exception& error) {
+        bazarish::log::warn("the services were not written: {}", error.what());
+    }
 }
 
 void HttpApi::publish(i2p::Router& router, const i2p::Privacy privacy, const int managePort)

@@ -74,6 +74,7 @@ private:
     using Admit = std::function<std::optional<std::string>(const bazarish::http::Request&)>;
 
     void registerRoutes();
+    void linkServices();
     void registerApi(bazarish::http::Server& server, const Admit& admit);
     std::optional<std::string> signedAdmin(const bazarish::http::Request& request);
     std::string adminLink(const std::string& invite) const;

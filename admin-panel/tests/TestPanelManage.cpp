@@ -42,6 +42,7 @@ constexpr int kOk = 200;
 constexpr int kUnauthorized = 401;
 constexpr int kForbidden = 403;
 constexpr char kInviteMark[] = "&invite=";
+constexpr char kFacadeAddress[] = "aaaa.b32.i2p";
 constexpr char kLogInstance[] = "run-1";
 constexpr std::uint64_t kLogSeq = 7;
 
@@ -110,6 +111,18 @@ try {
     });
     const int gatewayPort = gateway.start();
 
+    http::Server facade(gatewayOptions);
+    facade.get(routes::kOpsSettings, [](const http::Request&) { return json({{"address", kFacadeAddress}}); });
+    const int facadePort = facade.start();
+    nlohmann::json described = nlohmann::json::array();
+    http::Server node(gatewayOptions);
+    node.put(routes::kAccountSettings, [&](const http::Request& request) {
+        const std::lock_guard<std::mutex> lock(guard);
+        described = parseJson(request.body).at("facades");
+        return json({{"ok", true}});
+    });
+    const int nodePort = node.start();
+
     const Identity owner = Identity::generate();
     const Identity colleague = Identity::generate();
     const Identity stranger = Identity::generate();
@@ -120,7 +133,9 @@ try {
     initial.stateDir = root.string();
     initial.consumer = service::LoginConsumer{"Bazarish admin panel", {"http://127.0.0.1"}, "Administrator"};
     initial.services = {
-        ServiceEntry{"edge", kGatewayKind, "https://127.0.0.1:" + std::to_string(gatewayPort), services.pin}};
+        ServiceEntry{"edge", kGatewayKind, "https://127.0.0.1:" + std::to_string(gatewayPort), services.pin},
+        ServiceEntry{"facade", kFacadeKind, "https://127.0.0.1:" + std::to_string(facadePort), services.pin},
+        ServiceEntry{"service", kServerServiceKind, "https://127.0.0.1:" + std::to_string(nodePort), services.pin}};
     const auto settings = std::make_shared<PanelSettings>(configPath, initial);
 
     HttpApiOptions options;
@@ -165,6 +180,10 @@ try {
         == kForbidden);
     const std::string right = nlohmann::json{{"invite", secretOf(link)}}.dump();
     CHECK(signedCall(i2p, colleague, "POST", "/api/admin/join", right).status == kOk);
+    {
+        const std::lock_guard<std::mutex> lock(guard);
+        CHECK(described == nlohmann::json::array({kFacadeAddress}));
+    }
     CHECK(signedCall(i2p, stranger, "POST", "/api/admin/join", right).status == kForbidden);
     CHECK(administers(configPath, owner) && administers(configPath, colleague));
     CHECK(!administers(configPath, stranger));

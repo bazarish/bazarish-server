@@ -378,6 +378,7 @@ std::size_t PerUserDestinations::sweepExpired(const std::int64_t now)
     for (const std::string& userFp : lapsed) {
         tellUser(userFp);
     }
+    reapRetired();
     return lapsed.size();
 }
 
@@ -399,7 +400,6 @@ void PerUserDestinations::startSweeper()
                     return;
                 }
             }
-            reapRetired();
             stampAlive(nowSeconds());
             try {
                 sweepExpired(nowSeconds());

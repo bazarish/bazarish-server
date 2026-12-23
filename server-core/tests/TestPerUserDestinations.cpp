@@ -1,9 +1,12 @@
 // Bazarish project (c) 2026
 #include "PerUserDestinations.hpp"
+#include "TestRouter.hpp"
 #include "TestUtil.hpp"
 
 #include "DeliveryEngine.hpp"
 #include "DiskStorage.hpp"
+
+#include <bazarish/Log.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -17,6 +20,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 
 using namespace bazarish;
 using namespace bazarish::server;
@@ -27,6 +31,7 @@ constexpr int kShortTermDays = 1;
 constexpr int kLongTermDays = 2;
 constexpr int kOutlivesLongStopDays = 10;
 constexpr std::int64_t kLongStopDays = 7;
+constexpr char kClosing[] = "i2p: closing destination";
 
 std::string readFile(const std::filesystem::path& path)
 {
@@ -182,6 +187,19 @@ try {
         CHECK(dests.sweepExpired(goesDownAt) == 1);
         CHECK(dests.size() == 0);
         CHECK(!std::filesystem::exists(aliceFile));
+    }
+
+    {
+        bazarish::i2p::Router router(bazarish::i2p::offlineRouter(root / "router"));
+        PerUserDestinations dests(router, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
+        dests.provision(alice, transientA, shortExpiry, sealingA.privatePem());
+        bool closed = false;
+        log::setTap([&closed](const log::Level, const std::string_view, const std::string_view message) {
+            closed = closed || message.find(kClosing) != std::string_view::npos;
+        });
+        CHECK(dests.sweepExpired(shortExpiry - bazarish::i2p::kDelegationLapseLeadSeconds) == 1);
+        log::setTap({});
+        CHECK(closed);
     }
 
     {

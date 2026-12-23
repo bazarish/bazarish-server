@@ -17,6 +17,10 @@ if isFirstInstall "$@"; then
 elif bazarish-setup ready "$kKind"; then
     restartIfEnabled "$kUnit"
 fi
+if [ "$(initSystem)" = openrc ] && { [ "$kKind" = gateway ] || [ "$kKind" = server-service ]; }; then
+    rc-update add bazarish-front default > /dev/null
+    rc-service bazarish-front restart
+fi
 if [ "$kKind" = gateway ] && [ "$(initSystem)" = systemd ]; then
     systemctl enable --now bazarish-gateway-front.path
 fi

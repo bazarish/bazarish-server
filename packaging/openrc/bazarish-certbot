@@ -1,0 +1,5 @@
+#!/bin/sh
+# Bazarish project (c) 2026
+if [ -d /etc/letsencrypt/renewal ]; then
+    exec certbot renew --quiet
+fi

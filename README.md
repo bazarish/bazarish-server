@@ -124,6 +124,7 @@ curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-server-core \
 
 `setup.sh` adds the signed Bazarish repository to apt, dnf, zypper or apk, whichever the
 system has, and installs the packages named; later upgrades come with the system's own.
+On RHEL and its rebuilds it also adds EPEL, where certbot is.
 
 The install links every service with every other and prints the two steps left: sign
 in to the panel through an SSH tunnel, and give the gateway its public address with

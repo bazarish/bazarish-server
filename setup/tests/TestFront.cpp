@@ -3,6 +3,8 @@
 #include "Setup.hpp"
 #include "TestUtil.hpp"
 
+#include <FrontFiles.hpp>
+
 #include <bazarish/PrivateFile.hpp>
 #include <bazarish/Tls.hpp>
 
@@ -15,6 +17,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -73,16 +76,23 @@ try {
     const std::string encryptedSite
         = bazarish::setup::nginxSite(encrypted, kBasePath, kGateway, kCertificate, kPaths);
     CHECK(has(encryptedSite, "listen 80;"));
+    const bool ipv6 = fs::exists("/proc/net/if_inet6");
+    CHECK(has(encryptedSite, "listen [::]:80;") == ipv6);
+    CHECK(has(encryptedSite, "listen [::]:8443 ssl;") == ipv6);
     CHECK(has(encryptedSite, "root /var/lib/bazarish-front/acme;"));
     CHECK(has(encryptedSite, "return 301 https://gw.example.org:8443$request_uri;"));
     CHECK(has(encryptedSite, "proxy_pass https://example.com/;"));
 
     const FrontSpec hidden{"203.0.113.7", 443, FrontTls::eSelfSigned, FrontCover::eNotFound, {}};
-    CHECK(has(bazarish::setup::nginxSite(hidden, kBasePath, kGateway, kCertificate, kPaths), "return 404;"));
+    const std::string hiddenSite = bazarish::setup::nginxSite(hidden, kBasePath, kGateway, kCertificate, kPaths);
+    CHECK(has(hiddenSite, "return 404;"));
+    CHECK(has(hiddenSite, "listen 443 ssl;"));
+    CHECK(!has(hiddenSite, "[::]"));
 
     const FrontSpec overlay{"200:1234::5", 8765, FrontTls::eNone, FrontCover::eStub, {}};
     const std::string overlaySite = bazarish::setup::nginxSite(overlay, kBasePath, kGateway, std::nullopt, kPaths);
     CHECK(has(overlaySite, "listen [::]:8765;"));
+    CHECK(!has(overlaySite, "listen 8765;"));
     CHECK(!has(overlaySite, "ssl"));
     CHECK(has(overlaySite, "proxy_pass http://127.0.0.1:8440;"));
     CHECK_THROWS(bazarish::setup::nginxSite(overlay, kBasePath, kGateway, kCertificate, kPaths));
@@ -108,6 +118,17 @@ try {
         bazarish::server::FrontRole::eGateway));
 
     const testutil::ScratchDir scratch("front");
+    {
+        bazarish::setup::FrontPaths paths = kPaths;
+        paths.letsEncryptLive = scratch.path() / "letsencrypt/live";
+        const fs::path renewal = scratch.path() / "letsencrypt/renewal/gw.example.org.conf";
+        fs::create_directories(renewal.parent_path());
+        CHECK(bazarish::setup::certbotName(paths, "gw.example.org") == "gw.example.org");
+        bazarish::writeFileAtomic(renewal, "webroot_path = " + paths.acmeRoot.string() + ",\n");
+        CHECK(bazarish::setup::certbotName(paths, "gw.example.org") == "gw.example.org");
+        bazarish::writeFileAtomic(renewal, "authenticator = nginx\n");
+        CHECK(bazarish::setup::certbotName(paths, "gw.example.org") == "bazarish-gw.example.org");
+    }
     const bazarish::setup::FrontCertificate named = bazarish::setup::frontSelfSigned(scratch.path() / "dns", stub);
     CHECK(namesSubject(named.certificate, "gw.example.org"));
     CHECK((fs::status(named.key).permissions() & fs::perms::others_read) == fs::perms::none);
@@ -144,6 +165,18 @@ try {
         }
         stateAt(kept.at("state").get<std::string>());
         CHECK(bazarish::setup::frontApply(layout, paths, paths).empty());
+        const fs::path request
+            = fs::path(kept.at("state").get<std::string>()) / bazarish::server::kGatewayFront.request;
+        fs::create_directories(request.parent_path());
+        int applied = 0;
+        CHECK_THROWS(bazarish::setup::frontWatch(layout, [&applied, &request]() {
+            ++applied;
+            if (applied == 2) {
+                throw std::runtime_error("seen");
+            }
+            bazarish::writeFileAtomic(request, "{}");
+        }));
+        CHECK(applied == 2);
     }
 
     std::printf("TestFront: all checks passed\n");

@@ -5,9 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=notify
+# The first start waits for the reseeds, which give up by themselves within this time.
+TimeoutStartSec=600
 User=bazarish
 Group=bazarish
-ExecStart=/usr/lib/bazarish-admin-panel/bazarish-admin-panel --config /etc/bazarish/admin-panel.json
+ExecStart=/usr/libexec/bazarish-admin-panel/bazarish-admin-panel --config /etc/bazarish/admin-panel.json
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536

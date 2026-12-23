@@ -6,6 +6,7 @@
 #include <FrontSpec.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -34,6 +35,12 @@ std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath
 
 // An ECDSA P-256 certificate naming the front: browsers and the clients' TLS take no Ed25519 one.
 FrontCertificate frontSelfSigned(const std::filesystem::path& directory, const server::FrontSpec& spec);
+
+// The owner's own certificate for the name is left alone: its key may change at a renewal.
+std::string certbotName(const FrontPaths& paths, const std::string& name);
+
+// Runs apply at once and after every change in the state directories; returns only by an exception.
+void frontWatch(const Layout& layout, const std::function<void()>& apply);
 
 Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const FrontPaths& portalPaths);
 

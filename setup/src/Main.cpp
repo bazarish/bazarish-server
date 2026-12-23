@@ -31,10 +31,13 @@ constexpr const char* kOpenRcRunning = "/run/openrc";
 constexpr const char* kOpenRcBootLevel = "/etc/runlevels/default/";
 constexpr const char* kServiceUser = "bazarish";
 constexpr int kNotReady = 1;
-constexpr const char* kGatewayProgram = "/usr/lib/bazarish-gateway/bazarish-gateway";
-constexpr const char* kPanelProgram = "/usr/lib/bazarish-admin-panel/bazarish-admin-panel";
-constexpr const char* kFrontSite = "/etc/nginx/conf.d/bazarish-gateway.conf";
-constexpr const char* kPortalSite = "/etc/nginx/conf.d/bazarish-portal.conf";
+constexpr const char* kGatewayProgram = "/usr/libexec/bazarish-gateway/bazarish-gateway";
+constexpr const char* kPanelProgram = "/usr/libexec/bazarish-admin-panel/bazarish-admin-panel";
+constexpr const char* kFrontSite = "bazarish-gateway.conf";
+constexpr const char* kPortalSite = "bazarish-portal.conf";
+constexpr const char* kNginxSites = "/etc/nginx/conf.d";
+// Alpine reads conf.d outside the http block and its sites from here.
+constexpr const char* kAlpineNginxSites = "/etc/nginx/http.d";
 constexpr const char* kAcmeRoot = "/var/lib/bazarish-front/acme";
 constexpr const char* kCoverRoot = "/usr/share/bazarish-gateway/cover";
 constexpr const char* kLetsEncryptLive = "/etc/letsencrypt/live";
@@ -59,6 +62,7 @@ void printUsage()
         "       bazarish-setup panel-invite\n"
         "       bazarish-setup panel-admin-reset\n"
         "       bazarish-setup front-apply\n"
+        "       bazarish-setup front-watch\n"
         "\n"
         "<service> is server-core, server-service, facade, admin-panel or gateway.\n"
         "\n"
@@ -87,6 +91,7 @@ void printUsage()
         "              prints an invite for the next one.\n"
         "front-apply   makes the requested fronts of the gateway and the portal their\n"
         "              nginx sites; run by a .path unit when either asks.\n"
+        "front-watch   stays and does front-apply when either asks; the OpenRC service.\n"
         "\n"
         "A changed service whose unit is enabled is restarted.\n",
         kConfigDir, kStateDir);
@@ -221,6 +226,17 @@ void printStatus(const nlohmann::json& services)
     }
 }
 
+void applyFronts(const setup::Layout& layout)
+{
+    const fs::path sites = fs::exists(kAlpineNginxSites) ? kAlpineNginxSites : kNginxSites;
+    restart(layout,
+        setup::frontApply(layout,
+            setup::FrontPaths{
+                sites / kFrontSite, std::string(kConfigDir) + "/front", kAcmeRoot, kCoverRoot, kLetsEncryptLive},
+            setup::FrontPaths{
+                sites / kPortalSite, std::string(kConfigDir) + "/front-portal", kAcmeRoot, kCoverRoot, kLetsEncryptLive}));
+}
+
 int dispatch(const std::vector<std::string>& args)
 {
     const setup::Layout layout{kConfigDir, kStateDir, kPanelAssets, kPortalAssets, kServiceUser};
@@ -298,12 +314,11 @@ int dispatch(const std::vector<std::string>& args)
         return inviteOf(layout, setup::Kind::eAdminPanel);
     }
     if (command == "front-apply" && args.size() == 1) {
-        restart(layout,
-            setup::frontApply(layout,
-                setup::FrontPaths{
-                    kFrontSite, std::string(kConfigDir) + "/front", kAcmeRoot, kCoverRoot, kLetsEncryptLive},
-                setup::FrontPaths{
-                    kPortalSite, std::string(kConfigDir) + "/front-portal", kAcmeRoot, kCoverRoot, kLetsEncryptLive}));
+        applyFronts(layout);
+        return 0;
+    }
+    if (command == "front-watch" && args.size() == 1) {
+        setup::frontWatch(layout, [&layout]() { applyFronts(layout); });
         return 0;
     }
     printUsage();

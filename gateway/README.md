@@ -127,12 +127,15 @@ site; the channel inside is protected either way. An IPv6 address makes nginx
 listen on `[::]`. The gateway writes that request to
 `state/front.request`; `bazarish-gateway-front.path` runs
 `bazarish-setup front-apply` as root, which writes
-`/etc/nginx/conf.d/bazarish-gateway.conf`, gets the certificate, checks the
-config with `nginx -t`, reloads nginx and sets `publicAddress` and `publicPin`. The
+`/etc/nginx/conf.d/bazarish-gateway.conf` (`/etc/nginx/http.d` on Alpine), gets the
+certificate and turns on its renewal, checks the config, starts or reloads
+nginx, enables it at boot and sets `publicAddress` and `publicPin`. Under SELinux it lets nginx
+reach the gateway (`httpd_can_network_connect`) and take the port. A firewall on the host is
+left to the operator: the port, and 80 for Let's Encrypt, must be open. The
 certificate keeps its key when it is renewed or made again, so the link stays good. A refused request
-leaves the site that was there and is answered in `state/front.error`. The
-OpenRC packages have no path unit: run `bazarish-setup front-apply` there by
-hand.
+leaves the site that was there and is answered in `state/front.error`. Under
+OpenRC the service `bazarish-front` runs `bazarish-setup front-watch` in place of the
+path unit.
 
 ## Giving someone the address
 

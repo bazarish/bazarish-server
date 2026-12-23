@@ -52,15 +52,16 @@ writeHook() {
     } > "$file"
 }
 
-# openRcScript <file> <description> <program> <config> <unit> <condition>
+# openRcScript <file> <description> <program> <config> <unit> <condition> [<file that appears once it answers>]
 openRcScript() {
     sed -e "s|@DESCRIPTION@|$2|" -e "s|@PROGRAM@|$3|" -e "s|@CONFIG@|$4|" -e "s|@UNIT@|$5|" \
-        -e "s|@CONDITION@|$6|" "$kOpenRcTemplate" > "$1"
+        -e "s|@CONDITION@|$6|" -e "s|@READY@|${7:-}|" "$kOpenRcTemplate" > "$1"
 }
 
 # nfpmPack <name> <stage> <hooks dir> <out dir> <summary> <description> <dependency>...
-# The stage holds the payload under payload/ and the init files under systemd/ and openrc/;
-# a dependency is a package name, or name@ for this very build of it.
+# The stage holds the payload under payload/, the init files under systemd/ and openrc/ and
+# Alpine's daily jobs under daily/; a dependency is a package name, name@ for this very build of
+# it, or format:name for that format alone.
 nfpmPack() {
     local -r name=$1 stage=$2 hooks=$3 out=$4 summary=$5 description=$6
     shift 6
@@ -101,12 +102,16 @@ nfpmPack() {
                 echo "    packager: $format"
             done
         done
-        for script in "$stage"/openrc/*; do
+        for script in "$stage"/openrc/* "$stage"/daily/*; do
             if [ ! -e "$script" ]; then
                 continue
             fi
+            local target=/etc/init.d
+            if [ "$(basename "$(dirname "$script")")" = daily ]; then
+                target=/etc/periodic/daily
+            fi
             echo "  - src: $script"
-            echo "    dst: /etc/init.d/$(basename "$script")"
+            echo "    dst: $target/$(basename "$script")"
             echo "    packager: apk"
             echo "    file_info:"
             echo "      mode: 0755"
@@ -118,6 +123,10 @@ nfpmPack() {
             for dependency in "${dependencies[@]}"; do
                 if [ "${dependency%@}" != "$dependency" ]; then
                     echo "      - \"$(dependsOn "$format" "${dependency%@}")\""
+                elif [ "${dependency#*:}" != "$dependency" ]; then
+                    if [ "$format" = "${dependency%%:*}" ]; then
+                        echo "      - \"${dependency#*:}\""
+                    fi
                 else
                     echo "      - $dependency"
                 fi

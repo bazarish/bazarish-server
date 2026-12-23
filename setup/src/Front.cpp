@@ -15,10 +15,12 @@
 #include <openssl/x509v3.h>
 
 #include <fcntl.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -98,6 +100,10 @@ constexpr char kCertificateName[] = "front.crt";
 constexpr char kKeyName[] = "front.key";
 constexpr char kSystemdRunning[] = "/run/systemd/system";
 constexpr char kOpenRcRunning[] = "/run/openrc";
+constexpr char kSelinuxEnforce[] = "/sys/fs/selinux/enforce";
+constexpr char kIpv6Addresses[] = "/proc/net/if_inet6";
+// Debian names it the first way, Fedora, EPEL and openSUSE the second.
+constexpr std::array<const char*, 2> kCertbotTimers = {"certbot.timer", "certbot-renew.timer"};
 constexpr std::size_t kMaxRequestBytes = 4096;
 
 std::string memoryText(BIO* const bio)
@@ -137,14 +143,72 @@ void runOrThrow(const std::string& command, const std::string& why)
     }
 }
 
-void reloadNginx()
+void startNginx()
 {
     if (fs::exists(kSystemdRunning)) {
-        runOrThrow("systemctl reload-or-restart nginx", "nginx did not reload: journalctl -u nginx");
+        runOrThrow("systemctl enable --quiet nginx", "nginx does not start at boot: systemctl enable nginx");
+        runOrThrow("systemctl start nginx", "nginx did not start: journalctl -u nginx");
     } else if (fs::exists(kOpenRcRunning)) {
-        runOrThrow("rc-service nginx reload", "nginx did not reload: /var/log/nginx/error.log");
-    } else {
+        runOrThrow("rc-update --quiet add nginx default", "nginx does not start at boot: rc-update add nginx");
+        runOrThrow("rc-service --ifnotstarted nginx start", "nginx did not start: /var/log/nginx/error.log");
+    }
+}
+
+bool nginxRuns()
+{
+    if (fs::exists(kSystemdRunning)) {
+        return run("systemctl is-active --quiet nginx") == 0;
+    }
+    if (fs::exists(kOpenRcRunning)) {
+        return run("rc-service --quiet nginx status > /dev/null 2>&1") == 0;
+    }
+    return true;
+}
+
+// The start checks the config itself; nginx -t before it would leave a pid file SELinux keeps from nginx.
+void loadSites()
+{
+    const bool running = nginxRuns();
+    if (running && run("nginx -t -q") != 0) {
+        throw std::runtime_error("nginx refused the front's site: nginx -t");
+    }
+    startNginx();
+    if (running) {
         runOrThrow("nginx -s reload", "nginx did not reload: /var/log/nginx/error.log");
+    }
+}
+
+void renewAtSchedule()
+{
+    if (fs::exists(kSystemdRunning)) {
+        for (const char* const timer : kCertbotTimers) {
+            if (run(std::string("systemctl cat ") + timer + " > /dev/null 2>&1") == 0) {
+                runOrThrow(std::string("systemctl enable --quiet --now ") + timer,
+                    std::string("the certificate would not be renewed: systemctl status ") + timer);
+                return;
+            }
+        }
+        throw std::runtime_error("the certificate would not be renewed: certbot has no timer here");
+    }
+    if (fs::exists(kOpenRcRunning)) {
+        runOrThrow("rc-update --quiet add crond default", "the certificate would not be renewed: rc-update add crond");
+        runOrThrow("rc-service --ifnotstarted crond start", "the certificate would not be renewed: crond did not start");
+    }
+}
+
+// SELinux keeps nginx from any upstream and from every port outside its own list.
+void allowInSelinux(const int port)
+{
+    if (!fs::exists(kSelinuxEnforce)) {
+        return;
+    }
+    runOrThrow("setsebool -P httpd_can_network_connect 1", "SELinux does not let nginx reach the service: setsebool");
+    if (port == kHttpPort || port == kDefaultHttpsPort) {
+        return;
+    }
+    const std::string named = " -t http_port_t -p tcp " + std::to_string(port);
+    if (run("semanage port -a" + named + " 2> /dev/null") != 0) {
+        runOrThrow("semanage port -m" + named, "SELinux does not let nginx take the port: semanage port");
     }
 }
 
@@ -170,10 +234,7 @@ void putSite(const fs::path& site, const std::optional<std::string>& text)
 void installSite(const fs::path& site, const std::string& text)
 {
     putSite(site, text);
-    if (run("nginx -t -q") != 0) {
-        throw std::runtime_error("nginx refused the front's site: nginx -t");
-    }
-    reloadNginx();
+    loadSites();
 }
 
 // The gateway's user writes the request: root reads it only as a small file of its own, never through a link.
@@ -255,6 +316,19 @@ void dropFile(const fs::path& path)
     fs::remove(path, ignored);
 }
 
+// A domain may resolve to either family; Let's Encrypt prefers IPv6.
+std::string listenLines(const server::FrontSpec& spec, const int port, const std::string& ssl)
+{
+    std::string lines;
+    if (!server::isIpv6Literal(spec.name)) {
+        lines += "    listen " + std::to_string(port) + ssl + ";\n";
+    }
+    if (server::isIpv6Literal(spec.name) || (server::isDnsName(spec.name) && fs::exists(kIpv6Addresses))) {
+        lines += "    listen [::]:" + std::to_string(port) + ssl + ";\n";
+    }
+    return lines;
+}
+
 std::string serverHead(
     const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
 {
@@ -264,15 +338,13 @@ std::string serverHead(
     nginxWord(spec.name, "the front's name");
     std::string site;
     if (spec.tls == server::FrontTls::eLetsEncrypt) {
-        site += "server {\n    listen " + std::to_string(kHttpPort) + ";\n    server_name " + spec.name
+        site += "server {\n" + listenLines(spec, kHttpPort, "") + "    server_name " + spec.name
             + ";\n" + kQuietLogs + "    location /.well-known/acme-challenge/ {\n        root " + paths.acmeRoot.string()
             + ";\n    }\n    location / {\n        return 301 https://" + spec.name + portSuffix(spec.port)
             + "$request_uri;\n    }\n}\n\n";
     }
-    const std::string ssl = certificate.has_value() ? " ssl" : "";
-    const std::string listen = server::isIpv6Literal(spec.name) ? "[::]:" + std::to_string(spec.port)
-                                                                 : std::to_string(spec.port);
-    site += "server {\n    listen " + listen + ssl + ";\n    server_name " + spec.name + ";\n" + kQuietLogs;
+    site += "server {\n" + listenLines(spec, spec.port, certificate.has_value() ? " ssl" : "") + "    server_name "
+        + spec.name + ";\n" + kQuietLogs;
     if (certificate.has_value()) {
         site += "    ssl_certificate " + certificate->certificate.string() + ";\n    ssl_certificate_key "
             + certificate->key.string() + ";\n    ssl_protocols TLSv1.2 TLSv1.3;\n";
@@ -285,12 +357,31 @@ struct AppliedFront {
     std::optional<FrontCertificate> certificate;
 };
 
-// A certificate got before keys were kept has to be got once more: certbot records the choice then.
-bool keepsKey(const FrontPaths& paths, const std::string& name)
+std::optional<std::string> renewalText(const FrontPaths& paths, const std::string& certName)
 {
-    const std::optional<std::string> renewal
-        = siteText(paths.letsEncryptLive.parent_path() / "renewal" / (name + ".conf"));
+    return siteText(paths.letsEncryptLive.parent_path() / "renewal" / (certName + ".conf"));
+}
+
+// A certificate got before keys were kept has to be got once more: certbot records the choice then.
+bool keepsKey(const FrontPaths& paths, const std::string& certName)
+{
+    const std::optional<std::string> renewal = renewalText(paths, certName);
     return !renewal.has_value() || renewal->find("reuse_key = True") != std::string::npos;
+}
+
+FrontCertificate letsEncrypt(const FrontPaths& paths, const std::string& name)
+{
+    fs::create_directories(paths.acmeRoot);
+    const std::string certName = certbotName(paths, name);
+    runOrThrow("certbot certonly --webroot -w " + paths.acmeRoot.string() + " --cert-name " + certName + " -d " + name
+            + " --non-interactive --agree-tos --register-unsafely-without-email --key-type ecdsa --reuse-key"
+            + (keepsKey(paths, certName) ? " --keep-until-expiring" : " --force-renewal")
+            + " --deploy-hook 'nginx -s reload'",
+        "Let's Encrypt gave no certificate for " + name
+            + ": its DNS must point here and port 80 be open (/var/log/letsencrypt)");
+    renewAtSchedule();
+    const fs::path live = paths.letsEncryptLive / certName;
+    return FrontCertificate{live / "fullchain.pem", live / "privkey.pem"};
 }
 
 std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& state,
@@ -308,17 +399,10 @@ std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& s
         std::optional<FrontCertificate> certificate = spec.tls == server::FrontTls::eNone
             ? std::nullopt
             : std::optional<FrontCertificate>(frontSelfSigned(paths.tlsDir, spec));
+        allowInSelinux(spec.port);
         installSite(paths.site, siteOf(spec, certificate));
         if (spec.tls == server::FrontTls::eLetsEncrypt) {
-            fs::create_directories(paths.acmeRoot);
-            runOrThrow("certbot certonly --webroot -w " + paths.acmeRoot.string() + " -d " + spec.name
-                    + " --non-interactive --agree-tos --register-unsafely-without-email --key-type ecdsa --reuse-key"
-                    + (keepsKey(paths, spec.name) ? " --keep-until-expiring" : " --force-renewal")
-                    + " --deploy-hook 'nginx -s reload'",
-                "Let's Encrypt gave no certificate for " + spec.name
-                    + ": its DNS must point here and port 80 be open (/var/log/letsencrypt)");
-            const fs::path live = paths.letsEncryptLive / spec.name;
-            certificate = FrontCertificate{live / "fullchain.pem", live / "privkey.pem"};
+            certificate = letsEncrypt(paths, spec.name);
             installSite(paths.site, siteOf(spec, certificate));
         }
         answer(layout, state, files.applied, server::frontSpecJson(spec).dump());
@@ -326,12 +410,17 @@ std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& s
         std::printf("the front is %s\n", server::frontAddress(spec).c_str());
         applied = AppliedFront{spec, certificate};
     } catch (const std::exception& error) {
+        std::string reason = error.what();
         if (siteText(paths.site) != before) {
             putSite(paths.site, before);
-            reloadNginx();
+            try {
+                loadSites();
+            } catch (const std::exception& back) {
+                reason += std::string("; the site that was there is not up either: ") + back.what();
+            }
         }
-        answer(layout, state, files.error, error.what());
-        std::fprintf(stderr, "bazarish-setup: %s\n", error.what());
+        answer(layout, state, files.error, reason);
+        std::fprintf(stderr, "bazarish-setup: %s\n", reason.c_str());
     }
     dropFile(request);
     return applied;
@@ -353,6 +442,37 @@ fs::path stateUnder(const Layout& layout, const std::string& state)
 }
 
 }  // namespace
+
+std::string certbotName(const FrontPaths& paths, const std::string& name)
+{
+    const std::optional<std::string> renewal = renewalText(paths, name);
+    const bool ours = !renewal.has_value() || renewal->find(paths.acmeRoot.string()) != std::string::npos;
+    return ours ? name : "bazarish-" + name;
+}
+
+void frontWatch(const Layout& layout, const std::function<void()>& apply)
+{
+    const Descriptor inotify(::inotify_init1(IN_CLOEXEC));
+    if (inotify.get() < 0) {
+        throw std::system_error(errno, std::generic_category(), "cannot watch for front requests");
+    }
+    for (const Kind kind : {Kind::eGateway, Kind::eServerService}) {
+        if (!installed(layout, kind)) {
+            continue;
+        }
+        const fs::path state = stateUnder(layout, configJson(layout, kind).at("state").get<std::string>());
+        if (::inotify_add_watch(inotify.get(), state.c_str(), IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+            throw std::system_error(errno, std::generic_category(), "cannot watch " + state.string());
+        }
+    }
+    alignas(inotify_event) std::array<char, kMaxRequestBytes> events{};
+    while (true) {
+        apply();
+        if (::read(inotify.get(), events.data(), events.size()) <= 0 && errno != EINTR) {
+            throw std::system_error(errno, std::generic_category(), "cannot watch for front requests");
+        }
+    }
+}
 
 std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
     const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)

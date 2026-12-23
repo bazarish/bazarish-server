@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# Bazarish project (c) 2026
+
+description="Bazarish front requests"
+command=/usr/bin/bazarish-setup
+command_args=front-watch
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+output_log=/var/log/bazarish/bazarish-front.log
+error_log=/var/log/bazarish/bazarish-front.log
+
+depend() {
+    need net
+    after firewall nginx
+}
+
+start_pre() {
+    checkpath -d -o bazarish:bazarish -m 0750 /var/log/bazarish
+}

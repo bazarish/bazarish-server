@@ -9,6 +9,8 @@ supervisor=supervise-daemon
 respawn_delay=5
 respawn_max=0
 rc_ulimit="-n 65536"
+ready_file=@READY@
+ready_seconds=600
 output_log=/var/log/bazarish/@UNIT@.log
 error_log=/var/log/bazarish/@UNIT@.log
 
@@ -19,5 +21,14 @@ depend() {
 
 start_pre() {
     checkpath -d -o bazarish:bazarish -m 0750 /var/lib/bazarish /var/log/bazarish
+    if [ -n "$ready_file" ]; then
+        rm -f "$ready_file"
+    fi
     @CONDITION@
+}
+
+start_post() {
+    if [ -n "$ready_file" ] && ! ewaitfile "$ready_seconds" "$ready_file"; then
+        ewarn "$RC_SVCNAME does not answer yet: $output_log"
+    fi
 }

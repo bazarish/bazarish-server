@@ -1,5 +1,6 @@
 // Bazarish project (c) 2026
 #include "Front.hpp"
+#include "ListenPort.hpp"
 
 #include <FrontFiles.hpp>
 
@@ -16,6 +17,7 @@
 
 #include <fcntl.h>
 #include <sys/inotify.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -30,6 +32,7 @@
 #include <optional>
 #include <stdexcept>
 #include <system_error>
+#include <vector>
 
 namespace bazarish::setup {
 
@@ -317,14 +320,32 @@ void dropFile(const fs::path& path)
 }
 
 // A domain may resolve to either family; Let's Encrypt prefers IPv6.
+std::vector<int> familiesOf(const server::FrontSpec& spec)
+{
+    if (server::isIpv6Literal(spec.name)) {
+        return {AF_INET6};
+    }
+    if (server::isDnsName(spec.name) && fs::exists(kIpv6Addresses)) {
+        return {AF_INET, AF_INET6};
+    }
+    return {AF_INET};
+}
+
+// A reload keeps the old sites and says nothing when a port cannot be taken.
+void requirePort(const server::FrontSpec& spec, const int port)
+{
+    for (const int family : familiesOf(spec)) {
+        if (!nginxCanListen(family, port)) {
+            throw std::runtime_error("port " + std::to_string(port) + " is taken by another program");
+        }
+    }
+}
+
 std::string listenLines(const server::FrontSpec& spec, const int port, const std::string& ssl)
 {
     std::string lines;
-    if (!server::isIpv6Literal(spec.name)) {
-        lines += "    listen " + std::to_string(port) + ssl + ";\n";
-    }
-    if (server::isIpv6Literal(spec.name) || (server::isDnsName(spec.name) && fs::exists(kIpv6Addresses))) {
-        lines += "    listen [::]:" + std::to_string(port) + ssl + ";\n";
+    for (const int family : familiesOf(spec)) {
+        lines += (family == AF_INET6 ? "    listen [::]:" : "    listen ") + std::to_string(port) + ssl + ";\n";
     }
     return lines;
 }
@@ -396,6 +417,10 @@ std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& s
     std::optional<AppliedFront> applied;
     try {
         const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request)), files.role);
+        requirePort(spec, spec.port);
+        if (spec.tls == server::FrontTls::eLetsEncrypt) {
+            requirePort(spec, kHttpPort);
+        }
         std::optional<FrontCertificate> certificate = spec.tls == server::FrontTls::eNone
             ? std::nullopt
             : std::optional<FrontCertificate>(frontSelfSigned(paths.tlsDir, spec));

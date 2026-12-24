@@ -1,5 +1,6 @@
 // Bazarish project (c) 2026
 #include "Front.hpp"
+#include "ListenPort.hpp"
 #include "Setup.hpp"
 #include "TestUtil.hpp"
 
@@ -13,6 +14,10 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
+
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <filesystem>
@@ -54,6 +59,23 @@ bool namesSubject(const fs::path& certificate, const std::string& expected)
     const bool ip = X509_check_ip_asc(parsed.get(), expected.c_str(), 0) == 1;
     const bool host = X509_check_host(parsed.get(), expected.c_str(), expected.size(), 0, nullptr) == 1;
     return ip || host;
+}
+
+void checkTakenPort()
+{
+    const int holder = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    CHECK(holder >= 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof(address);
+    CHECK(::bind(holder, reinterpret_cast<const sockaddr*>(&address), length) == 0);
+    CHECK(::listen(holder, 1) == 0);
+    CHECK(::getsockname(holder, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+    const int port = ntohs(address.sin_port);
+    CHECK(!bazarish::setup::nginxCanListen(AF_INET, port));
+    ::close(holder);
+    CHECK(bazarish::setup::nginxCanListen(AF_INET, port));
 }
 
 }  // namespace
@@ -116,6 +138,8 @@ try {
     CHECK_THROWS(bazarish::server::frontSpecFrom(
         nlohmann::json{{"name", std::string("203.0.113.7\0;\n}", 15)}, {"port", 443}, {"tls", "selfsigned"}},
         bazarish::server::FrontRole::eGateway));
+
+    checkTakenPort();
 
     const testutil::ScratchDir scratch("front");
     {

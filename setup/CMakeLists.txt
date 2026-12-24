@@ -25,7 +25,7 @@ if(NOT TARGET bazarish_gateway_lib)
     add_subdirectory(${BAZARISH_SERVER_ROOT}/gateway bazarish-gateway)
 endif()
 
-add_library(bazarish_setup_lib STATIC src/Setup.cpp src/Front.cpp)
+add_library(bazarish_setup_lib STATIC src/Setup.cpp src/Front.cpp src/ListenPort.cpp)
 target_include_directories(bazarish_setup_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bazarish_setup_lib PUBLIC Bazarish::Common bazarish_server_shared bazarish_gateway_lib)
 target_compile_options(bazarish_setup_lib PRIVATE -Wall -Wextra -Werror)

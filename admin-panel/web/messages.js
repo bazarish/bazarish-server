@@ -1,6 +1,9 @@
 // Bazarish project (c) 2026
 window.bazarishMessages = {
     "ar": {
+        "The server does not answer": "الخادم لا يستجيب",
+        "Data as of %1": "البيانات حتى ⁦%1⁩",
+        "Retry": "إعادة المحاولة",
         "%1 / %2 peak": "⁦%1⁩ / ⁦%2⁩ في الذروة",
         "%1 MiB": "⁦%1⁩ م.ب",
         "The panel already has a %1": "في اللوحة ⁦%1⁩ بالفعل",
@@ -325,6 +328,9 @@ window.bazarishMessages = {
         "SOCKS proxy": "وكيل SOCKS"
     },
     "es": {
+        "The server does not answer": "El servidor no responde",
+        "Data as of %1": "Datos de las %1",
+        "Retry": "Reintentar",
         "%1 / %2 peak": "%1 / %2 en el pico",
         "%1 MiB": "%1 MiB",
         "The panel already has a %1": "El panel ya tiene un %1",
@@ -649,6 +655,9 @@ window.bazarishMessages = {
         "SOCKS proxy": "Proxy SOCKS"
     },
     "ru": {
+        "The server does not answer": "Сервер не отвечает",
+        "Data as of %1": "Данные на %1",
+        "Retry": "Повторить",
         "%1 / %2 peak": "%1 / %2 в пике",
         "%1 MiB": "%1 МиБ",
         "The panel already has a %1": "В панели уже есть %1",
@@ -973,6 +982,9 @@ window.bazarishMessages = {
         "SOCKS proxy": "SOCKS-прокси"
     },
     "zh": {
+        "The server does not answer": "服务器无响应",
+        "Data as of %1": "数据截至 %1",
+        "Retry": "重试",
         "%1 / %2 peak": "%1 / 峰值 %2",
         "%1 MiB": "%1 MiB",
         "The panel already has a %1": "面板已有一个 %1",

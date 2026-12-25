@@ -1,6 +1,9 @@
 // Bazarish project (c) 2026
 window.bazarishMessages = {
     "ar": {
+        "The server does not answer": "الخادم لا يستجيب",
+        "Data as of %1": "البيانات حتى ⁦%1⁩",
+        "Retry": "إعادة المحاولة",
         "Address": "العنوان",
         "Another site": "موقع آخر",
         "Appears once the front is set up": "يظهر بعد إعداد الواجهة",
@@ -56,6 +59,9 @@ window.bazarishMessages = {
         "Address for devices": "العنوان للأجهزة"
     },
     "es": {
+        "The server does not answer": "El servidor no responde",
+        "Data as of %1": "Datos de las %1",
+        "Retry": "Reintentar",
         "Address": "Dirección",
         "Another site": "Otro sitio",
         "Appears once the front is set up": "Aparece cuando el frontal está configurado",
@@ -111,6 +117,9 @@ window.bazarishMessages = {
         "Address for devices": "Dirección para los dispositivos"
     },
     "ru": {
+        "The server does not answer": "Сервер не отвечает",
+        "Data as of %1": "Данные на %1",
+        "Retry": "Повторить",
         "Address": "Адрес",
         "Another site": "Другой сайт",
         "Appears once the front is set up": "Появится после настройки фронта",
@@ -166,6 +175,9 @@ window.bazarishMessages = {
         "Address for devices": "Адрес для устройств"
     },
     "zh": {
+        "The server does not answer": "服务器无响应",
+        "Data as of %1": "数据截至 %1",
+        "Retry": "重试",
         "Address": "地址",
         "Another site": "其他网站",
         "Appears once the front is set up": "前端设置完成后显示",

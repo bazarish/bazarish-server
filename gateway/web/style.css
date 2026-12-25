@@ -1850,3 +1850,105 @@ code.markup-code[title] {
 .sheet .step-note {
     font-size: 0.78rem;
 }
+
+.busy-line {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 50;
+    height: 3px;
+    overflow: hidden;
+    background: var(--bz-ok-bg);
+}
+
+.busy-line[hidden],
+.busy-notice[hidden] {
+    display: none;
+}
+
+.busy-line i {
+    display: block;
+    width: 38%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, var(--bz-ok-lit), transparent);
+    animation: busy-run 1.4s linear infinite;
+}
+
+@keyframes busy-run {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(264%);
+    }
+}
+
+.busy-notice {
+    position: fixed;
+    inset: auto 0.75rem 0.75rem;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 0.7rem 0.9rem;
+    background: var(--bz-err-bg);
+    border: 1px solid var(--bz-err-line);
+    border-radius: var(--bz-radius);
+    color: var(--bz-ink);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+}
+
+.busy-notice .btn {
+    flex: none;
+    margin-top: 0;
+}
+
+.bone-box {
+    display: grid;
+    gap: 0.8rem;
+    margin-top: 1rem;
+    padding: 1.2rem;
+    background: var(--bz-surface);
+    border: 1px solid var(--bz-line);
+    border-radius: var(--bz-radius);
+}
+
+.bone-box i {
+    height: 0.8rem;
+    width: 34%;
+    background: var(--bz-line-2);
+    border-radius: 4px;
+}
+
+.bone-box i + i {
+    width: 68%;
+}
+
+button.is-working {
+    position: relative;
+    color: transparent;
+    pointer-events: none;
+}
+
+button.is-working::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 0.9rem;
+    height: 0.9rem;
+    margin: auto;
+    border: 2px solid var(--bz-line-2);
+    border-top-color: var(--bz-ok-lit);
+    border-radius: 50%;
+    animation: busy-turn 0.9s linear infinite;
+}
+
+@keyframes busy-turn {
+    to {
+        transform: rotate(1turn);
+    }
+}

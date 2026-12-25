@@ -2,7 +2,7 @@
 (function () {
     "use strict";
 
-    var kHealthPollMs = 5000;
+    var kHealthPollMs = 15000;
     var kSearchDebounceMs = 250;
     var kPageSize = 25;
     var kBytesPerMiB = 1024 * 1024;
@@ -21,6 +21,7 @@
     var kDefaultHoldMessage = N_("Service for this account has been stopped");
 
     var content = document.getElementById("content");
+    var page = content;
     var nav = document.getElementById("nav");
     var pollTimer = null;
 
@@ -36,6 +37,10 @@
     }
 
     function api(method, path, body) {
+        return window.bazarishBusy.track(method, ask(method, path, body));
+    }
+
+    function ask(method, path, body) {
         return fetch(path, {
             method: method,
             headers: body ? { "Content-Type": "application/json" } : {},
@@ -109,11 +114,23 @@
     }
 
     function view(title) {
-        content.innerHTML = "";
         var box = element("div", "view");
         box.appendChild(element("h1", "view-title", t(title)));
-        content.appendChild(box);
+        page.appendChild(box);
         return box;
+    }
+
+    function present(key, title, draw, head) {
+        return window.bazarishBusy.show(content, language + " " + key, t(title), function (target) {
+            window.clearInterval(pollTimer);
+            page = target;
+            draw();
+        }, head).then(function (drawn) {
+            if (drawn) {
+                window.dispatchEvent(new Event("scroll"));
+            }
+            return drawn;
+        });
     }
 
     var kThousand = 1000;
@@ -180,12 +197,17 @@
     }
 
     function renderMonitoring() {
+        present("monitoring", N_("monitoring"), drawMonitoring);
+    }
+
+    function drawMonitoring() {
         var box = view(N_("monitoring"));
         var groups = element("div");
         box.appendChild(groups);
 
         function load() {
             api("GET", "/api/services").then(function (data) {
+                window.bazarishBusy.clear();
                 groups.innerHTML = "";
                 if (!data.services.length) {
                     groups.appendChild(linkedText("muted",
@@ -198,8 +220,7 @@
                 });
                 groups.appendChild(cards);
             }).catch(function (error) {
-                groups.innerHTML = "";
-                groups.appendChild(notice(error.message, "is-error"));
+                window.bazarishBusy.tell(error.message, load);
             });
         }
 
@@ -465,6 +486,16 @@
     }
 
     function renderUsers(selected) {
+        present("users", N_("users"), function () {
+            drawUsers(selected);
+        }).then(function (drawn) {
+            if (drawn) {
+                content.querySelector(".search").focus();
+            }
+        });
+    }
+
+    function drawUsers(selected) {
         var box = view(N_("users"));
 
         var state = "all";
@@ -599,7 +630,7 @@
                 if (!rows.children.length) {
                     rows.appendChild(element("p", "muted", t("Nothing here")));
                 }
-                if (!exhausted && more.getBoundingClientRect().top < window.innerHeight) {
+                if (!exhausted && more.offsetParent && more.getBoundingClientRect().top < window.innerHeight) {
                     loadPage();
                 }
             }).catch(function (error) {
@@ -616,7 +647,7 @@
                 window.removeEventListener("scroll", onScroll);
                 return;
             }
-            if (more.getBoundingClientRect().top < window.innerHeight) {
+            if (more.offsetParent && more.getBoundingClientRect().top < window.innerHeight) {
                 loadPage();
             }
         }
@@ -627,7 +658,6 @@
             debounce = window.setTimeout(reload, kSearchDebounceMs);
         });
         reload();
-        search.focus();
     }
 
     var kSettingsTabs = [
@@ -1104,9 +1134,12 @@
         }
         setHash("#/settings/" + settingsTab
             + (settingsItem ? "/" + encodeURIComponent(settingsItem) : ""));
-        var box = view(N_("settings"));
+        present("settings/" + settingsTab + "/" + settingsItem, N_("settings"), drawSettings, tabBar);
+    }
+
+    function tabBar() {
         var bar = element("nav", "tabs");
-        tabs.forEach(function (tab) {
+        shownTabs().forEach(function (tab) {
             var button = element("button", "tab" + (tab.id === settingsTab ? " is-on" : ""),
                 t(tab.label));
             button.addEventListener("click", function () {
@@ -1114,11 +1147,14 @@
             });
             bar.appendChild(button);
         });
-        box.appendChild(bar);
+        return bar;
+    }
 
+    function drawSettings() {
+        var box = view(N_("settings"));
+        box.appendChild(tabBar());
         var form = element("div", "panel-box");
         box.appendChild(form);
-        form.appendChild(element("p", "muted", t("Loading...")));
 
         if (settingsTab === "panel") {
             api("GET", "/api/panel").then(function (data) {
@@ -1897,8 +1933,10 @@
         window.clearInterval(pollTimer);
         pollTimer = null;
         if (listedKinds === null) {
-            refreshKinds().then(route).catch(function (error) {
-                view(N_("monitoring")).appendChild(notice(error.message, "is-error"));
+            window.bazarishBusy.show(content, "", "", refreshKinds).then(function (known) {
+                if (known) {
+                    route();
+                }
             });
             return;
         }

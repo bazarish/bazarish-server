@@ -27,7 +27,11 @@ function node(tag, className, text) {
     return made;
 }
 
-async function api(method, path, body) {
+function api(method, path, body) {
+    return window.bazarishBusy.track(method, ask(method, path, body));
+}
+
+async function ask(method, path, body) {
     const answer = await fetch(path, {
         method,
         headers: body === undefined ? {} : {"Content-Type": "application/json"},
@@ -221,16 +225,16 @@ function tunnelsBox(settings) {
     return section;
 }
 
-async function render() {
-    try {
+function render() {
+    return window.bazarishBusy.show(el("content"), language, null, async (page) => {
         const [state, status, device, front, settings] = await Promise.all([
             api("GET", "/ui/state"), api("GET", "/ui/status"), api("GET", "/ui/device"),
             api("GET", "/ui/front"), api("GET", "/ui/settings")]);
         el("version").textContent = state.version;
-        el("content").replaceChildren(statusBox(status), deviceBox(device), frontBox(front, status.listen), tunnelsBox(settings));
-    } catch (error) {
-        said(el("content"), error);
-    }
+        const view = node("section", "view");
+        view.append(statusBox(status), deviceBox(device), frontBox(front, status.listen), tunnelsBox(settings));
+        page.append(view);
+    });
 }
 
 el("signOut").onclick = async () => {

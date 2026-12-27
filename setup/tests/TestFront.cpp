@@ -17,13 +17,17 @@
 
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -59,6 +63,108 @@ bool namesSubject(const fs::path& certificate, const std::string& expected)
     const bool ip = X509_check_ip_asc(parsed.get(), expected.c_str(), 0) == 1;
     const bool host = X509_check_host(parsed.get(), expected.c_str(), expected.size(), 0, nullptr) == 1;
     return ip || host;
+}
+
+constexpr int kFreePort = 18443;
+constexpr int kOtherFreePort = 18444;
+constexpr int kExecutable = 0755;
+
+void writeProgram(const fs::path& path, const std::string& body)
+{
+    std::ofstream(path) << "#!/bin/sh\n" << body;
+    CHECK(::chmod(path.c_str(), kExecutable) == 0);
+}
+
+std::string selfSignedRequest(const std::string& name, const int port, const char* const cover)
+{
+    nlohmann::json asked = {{"name", name}, {"port", port}, {"tls", "selfsigned"}};
+    if (cover != nullptr) {
+        asked["cover"] = cover;
+    }
+    return asked.dump();
+}
+
+void checkRequests(const fs::path& root)
+{
+    const fs::path programs = root / "bin";
+    fs::create_directories(programs);
+    for (const char* const name : {"systemctl", "rc-update", "rc-service"}) {
+        writeProgram(programs / name, "exit 0\n");
+    }
+    const std::string path = std::getenv("PATH");
+    CHECK(::setenv("PATH", (programs.string() + ":" + path).c_str(), 1) == 0);
+
+    const bazarish::setup::Layout layout{root / "etc", root / "state", "/assets/panel", "/assets/portal", ""};
+    CHECK(!bazarish::setup::init(layout, bazarish::setup::Kind::eGateway).empty());
+    CHECK(!bazarish::setup::init(layout, bazarish::setup::Kind::eServerService).empty());
+    const fs::path gatewayState = root / "state" / "gateway";
+    const fs::path portalState = root / "state" / "server-service";
+    const bazarish::setup::FrontPaths gatewayPaths{
+        root / "gateway.conf", root / "tls", root / "acme", root / "cover", root / "live"};
+    const bazarish::setup::FrontPaths portalPaths{
+        root / "portal.conf", root / "tls-portal", root / "acme", root / "cover", root / "live"};
+    const auto apply = [&]() {
+        return bazarish::setup::frontApply(layout, root / "front.lock", gatewayPaths, portalPaths);
+    };
+    const auto stateOf = [](const fs::path& state, const bazarish::server::FrontFiles& files) {
+        return bazarish::server::frontState(state, files);
+    };
+    const auto gatewayFront = [&]() { return stateOf(gatewayState, bazarish::server::kGatewayFront); };
+    const auto portalFront = [&]() { return stateOf(portalState, bazarish::server::kPortalFront); };
+    const fs::path gatewayRequest = gatewayState / bazarish::server::kGatewayFront.request;
+
+    {
+        writeProgram(programs / "nginx",
+            "mkdir '" + (root / "busy").string() + "' || exit 1\nsleep 0.3\nrmdir '" + (root / "busy").string()
+                + "'\n");
+        bazarish::writeFileAtomic(gatewayRequest, selfSignedRequest("gw.example.org", kFreePort, "stub"));
+        bazarish::writeFileAtomic(portalState / bazarish::server::kPortalFront.request,
+            selfSignedRequest("portal.example.org", kOtherFreePort, nullptr));
+        std::thread other(apply);
+        apply();
+        other.join();
+        CHECK(gatewayFront().at("error") == "");
+        CHECK(portalFront().at("error") == "");
+        CHECK(gatewayFront().at("applied").at("name") == "gw.example.org");
+        CHECK(portalFront().at("applied").at("name") == "portal.example.org");
+        CHECK(bazarish::setup::configJson(layout, bazarish::setup::Kind::eGateway).at("publicAddress")
+            == "https://gw.example.org:" + std::to_string(kFreePort));
+    }
+    {
+        const fs::path next = root / "next";
+        bazarish::writeFileAtomic(next, selfSignedRequest("next.example.org", kFreePort, "stub"));
+        writeProgram(programs / "nginx",
+            "test ! -e '" + next.string() + "' || mv '" + next.string() + "' '" + gatewayRequest.string() + "'\n");
+        bazarish::writeFileAtomic(gatewayRequest, selfSignedRequest("first.example.org", kFreePort, "stub"));
+        apply();
+        CHECK(gatewayFront().at("applied").at("name") == "first.example.org");
+        CHECK(gatewayFront().at("pending").at("name") == "next.example.org");
+        apply();
+        CHECK(gatewayFront().at("applied").at("name") == "next.example.org");
+        CHECK(gatewayFront().at("pending").is_null());
+    }
+    {
+        const fs::path seen = root / "seen";
+        const fs::path taken = gatewayState / bazarish::server::kGatewayFront.taken;
+        writeProgram(programs / "nginx", "cp '" + taken.string() + "' '" + seen.string() + "'\n");
+        bazarish::writeFileAtomic(taken, selfSignedRequest("cut.example.org", kFreePort, "stub"));
+        CHECK(gatewayFront().at("pending").at("name") == "cut.example.org");
+        apply();
+        CHECK(fs::exists(seen));
+        CHECK(gatewayFront().at("applied").at("name") == "cut.example.org");
+        CHECK(gatewayFront().at("pending").is_null());
+    }
+    {
+        nlohmann::json config = bazarish::setup::configJson(layout, bazarish::setup::Kind::eGateway);
+        config.erase("listen");
+        bazarish::writeFileAtomic(
+            bazarish::setup::configOf(layout, bazarish::setup::Kind::eGateway), config.dump());
+        bazarish::writeFileAtomic(gatewayRequest, selfSignedRequest("mute.example.org", kFreePort, "stub"));
+        apply();
+        CHECK(has(gatewayFront().at("error").get<std::string>(), "listen"));
+        CHECK(gatewayFront().at("applied").at("name") == "cut.example.org");
+        CHECK(gatewayFront().at("pending").is_null());
+    }
 }
 
 void checkTakenPort()
@@ -142,6 +248,7 @@ try {
     checkTakenPort();
 
     const testutil::ScratchDir scratch("front");
+    checkRequests(scratch.path() / "requests");
     {
         bazarish::setup::FrontPaths paths = kPaths;
         paths.letsEncryptLive = scratch.path() / "letsencrypt/live";
@@ -174,7 +281,7 @@ try {
         CHECK(!bazarish::setup::init(layout, bazarish::setup::Kind::eGateway).empty());
         const bazarish::setup::FrontPaths paths{scratch.path() / "site.conf", scratch.path() / "tls",
             scratch.path() / "acme", scratch.path() / "cover", scratch.path() / "live"};
-        CHECK(bazarish::setup::frontApply(layout, paths, paths).empty());
+        CHECK(bazarish::setup::frontApply(layout, scratch.path() / "front.lock", paths, paths).empty());
         const nlohmann::json kept = bazarish::setup::configJson(layout, bazarish::setup::Kind::eGateway);
         const auto stateAt = [&layout, &kept](const std::string& state) {
             nlohmann::json moved = kept;
@@ -185,10 +292,10 @@ try {
         for (const std::string& wrong : {std::string("state/gateway"), (scratch.path() / "elsewhere").string(),
                  (scratch.path() / "state" / ".." / "elsewhere").string(), (scratch.path() / "state").string()}) {
             stateAt(wrong);
-            CHECK_THROWS(bazarish::setup::frontApply(layout, paths, paths));
+            CHECK_THROWS(bazarish::setup::frontApply(layout, scratch.path() / "front.lock", paths, paths));
         }
         stateAt(kept.at("state").get<std::string>());
-        CHECK(bazarish::setup::frontApply(layout, paths, paths).empty());
+        CHECK(bazarish::setup::frontApply(layout, scratch.path() / "front.lock", paths, paths).empty());
         const fs::path request
             = fs::path(kept.at("state").get<std::string>()) / bazarish::server::kGatewayFront.request;
         fs::create_directories(request.parent_path());

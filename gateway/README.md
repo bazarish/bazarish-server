@@ -133,7 +133,9 @@ nginx, enables it at boot and sets `publicAddress` and `publicPin`. Under SELinu
 reach the gateway (`httpd_can_network_connect`) and take the port. A firewall on the host is
 left to the operator: the port, and 80 for Let's Encrypt, must be open. The
 certificate keeps its key when it is renewed or made again, so the link stays good. A refused request
-leaves the site that was there and is answered in `state/front.error`. Under
+leaves the site that was there and is answered in `state/front.error`. The gateway's front and
+the portal's are applied one after the other, and a front asked for while another is being
+applied comes after it. Under
 OpenRC the service `bazarish-front` runs `bazarish-setup front-watch` in place of the
 path unit.
 

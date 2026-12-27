@@ -40,6 +40,7 @@ constexpr const char* kNginxSites = "/etc/nginx/conf.d";
 constexpr const char* kAlpineNginxSites = "/etc/nginx/http.d";
 constexpr const char* kAcmeRoot = "/var/lib/bazarish-front/acme";
 constexpr const char* kCoverRoot = "/usr/share/bazarish-gateway/cover";
+constexpr const char* kFrontLock = "/run/bazarish-front.lock";
 constexpr const char* kLetsEncryptLive = "/etc/letsencrypt/live";
 constexpr int kFailed = 1;
 constexpr int kUsage = 2;
@@ -230,7 +231,7 @@ void applyFronts(const setup::Layout& layout)
 {
     const fs::path sites = fs::exists(kAlpineNginxSites) ? kAlpineNginxSites : kNginxSites;
     restart(layout,
-        setup::frontApply(layout,
+        setup::frontApply(layout, kFrontLock,
             setup::FrontPaths{
                 sites / kFrontSite, std::string(kConfigDir) + "/front", kAcmeRoot, kCoverRoot, kLetsEncryptLive},
             setup::FrontPaths{

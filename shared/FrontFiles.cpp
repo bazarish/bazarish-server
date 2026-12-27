@@ -5,6 +5,9 @@
 #include <bazarish/Log.hpp>
 #include <bazarish/PrivateFile.hpp>
 
+#include <cerrno>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -15,34 +18,36 @@ namespace {
 
 namespace fs = std::filesystem;
 
-std::optional<nlohmann::json> jsonFile(const fs::path& path)
+std::optional<std::string> textFile(const fs::path& path)
 {
-    std::error_code missing;
-    if (!fs::exists(path, missing)) {
-        return std::nullopt;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (errno == ENOENT) {
+            return std::nullopt;
+        }
+        throw std::system_error(errno, std::generic_category(), "cannot read " + path.string());
     }
-    return parseJson(readFileText(path));
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-std::string textFile(const fs::path& path)
+nlohmann::json jsonFile(const fs::path& path)
 {
-    std::error_code missing;
-    if (!fs::exists(path, missing)) {
-        return {};
-    }
-    return readFileText(path);
+    const std::optional<std::string> text = textFile(path);
+    return text.has_value() ? parseJson(*text) : nlohmann::json(nullptr);
 }
 
 }  // namespace
 
 nlohmann::json frontState(const fs::path& stateDir, const FrontFiles& files)
 {
-    const std::optional<nlohmann::json> applied = jsonFile(stateDir / files.applied);
-    const std::optional<nlohmann::json> pending = jsonFile(stateDir / files.request);
+    nlohmann::json pending = jsonFile(stateDir / files.request);
+    if (pending.is_null()) {
+        pending = jsonFile(stateDir / files.taken);
+    }
     return {
-        {"applied", applied.value_or(nullptr)},
-        {"pending", pending.value_or(nullptr)},
-        {"error", textFile(stateDir / files.error)},
+        {"applied", jsonFile(stateDir / files.applied)},
+        {"pending", pending},
+        {"error", textFile(stateDir / files.error).value_or(std::string())},
     };
 }
 

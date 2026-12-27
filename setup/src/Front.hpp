@@ -42,6 +42,7 @@ std::string certbotName(const FrontPaths& paths, const std::string& name);
 // Runs apply at once and after every change in the state directories; returns only by an exception.
 void frontWatch(const Layout& layout, const std::function<void()>& apply);
 
-Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const FrontPaths& portalPaths);
+Changed frontApply(const Layout& layout, const std::filesystem::path& lockFile, const FrontPaths& gatewayPaths,
+    const FrontPaths& portalPaths);
 
 }  // namespace bazarish::setup

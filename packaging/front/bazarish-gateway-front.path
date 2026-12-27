@@ -3,6 +3,7 @@ Description=Bazarish gateway front requests
 
 [Path]
 PathExists=/var/lib/bazarish/gateway/front.request
+PathExists=/var/lib/bazarish/gateway/front.taken
 
 [Install]
 WantedBy=multi-user.target

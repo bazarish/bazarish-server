@@ -3,6 +3,7 @@ Description=Bazarish portal front requests
 
 [Path]
 PathExists=/var/lib/bazarish/server-service/portal-front.request
+PathExists=/var/lib/bazarish/server-service/portal-front.taken
 
 [Install]
 WantedBy=multi-user.target

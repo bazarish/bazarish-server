@@ -5,6 +5,7 @@
 #include <FrontFiles.hpp>
 
 #include <bazarish/Bytes.hpp>
+#include <bazarish/ConfigFile.hpp>
 #include <bazarish/JsonRead.hpp>
 #include <bazarish/PrivateFile.hpp>
 #include <bazarish/Tls.hpp>
@@ -16,6 +17,7 @@
 #include <openssl/x509v3.h>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -88,6 +90,15 @@ public:
 private:
     const int fd_;
 };
+
+void lockAlone(const Descriptor& file)
+{
+    while (::flock(file.get(), LOCK_EX) != 0) {
+        if (errno != EINTR) {
+            throw std::system_error(errno, std::generic_category(), "cannot wait for the other front");
+        }
+    }
+}
 
 constexpr char kCurve[] = "P-256";
 constexpr std::size_t kSerialBytes = 16;
@@ -373,10 +384,29 @@ std::string serverHead(
     return site;
 }
 
-struct AppliedFront {
-    server::FrontSpec spec;
-    std::optional<FrontCertificate> certificate;
+// Dropped however the work ends: a request nobody answers would be taken again without end.
+class TakenRequest {
+public:
+    TakenRequest(const fs::path& request, fs::path taken)
+        : path_(std::move(taken))
+    {
+        if (fs::exists(fs::symlink_status(request))) {
+            fs::rename(request, path_);
+        }
+    }
+    ~TakenRequest() { dropFile(path_); }
+    TakenRequest(const TakenRequest&) = delete;
+    TakenRequest& operator=(const TakenRequest&) = delete;
+
+    const fs::path& path() const { return path_; }
+    bool there() const { return fs::exists(fs::symlink_status(path_)); }
+
+private:
+    const fs::path path_;
 };
+
+using SiteFn = std::function<std::string(const server::FrontSpec&, const std::optional<FrontCertificate>&)>;
+using SettleFn = std::function<void(const server::FrontSpec&, const std::optional<FrontCertificate>&)>;
 
 std::optional<std::string> renewalText(const FrontPaths& paths, const std::string& certName)
 {
@@ -405,18 +435,16 @@ FrontCertificate letsEncrypt(const FrontPaths& paths, const std::string& name)
     return FrontCertificate{live / "fullchain.pem", live / "privkey.pem"};
 }
 
-std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& state,
-    const server::FrontFiles& files, const FrontPaths& paths,
-    const std::function<std::string(const server::FrontSpec&, const std::optional<FrontCertificate>&)>& siteOf)
+void applyRequest(const Layout& layout, const fs::path& state, const server::FrontFiles& files,
+    const FrontPaths& paths, const SiteFn& siteOf, const SettleFn& settle)
 {
-    const fs::path request = state / files.request;
-    if (!fs::exists(fs::symlink_status(request))) {
-        return std::nullopt;
+    const TakenRequest request(state / files.request, state / files.taken);
+    if (!request.there()) {
+        return;
     }
     const std::optional<std::string> before = siteText(paths.site);
-    std::optional<AppliedFront> applied;
     try {
-        const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request)), files.role);
+        const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request.path())), files.role);
         requirePort(spec, spec.port);
         if (spec.tls == server::FrontTls::eLetsEncrypt) {
             requirePort(spec, kHttpPort);
@@ -430,10 +458,10 @@ std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& s
             certificate = letsEncrypt(paths, spec.name);
             installSite(paths.site, siteOf(spec, certificate));
         }
+        settle(spec, certificate);
         answer(layout, state, files.applied, server::frontSpecJson(spec).dump());
         dropFile(state / files.error);
         std::printf("the front is %s\n", server::frontAddress(spec).c_str());
-        applied = AppliedFront{spec, certificate};
     } catch (const std::exception& error) {
         std::string reason = error.what();
         if (siteText(paths.site) != before) {
@@ -447,8 +475,6 @@ std::optional<AppliedFront> applyRequest(const Layout& layout, const fs::path& s
         answer(layout, state, files.error, reason);
         std::fprintf(stderr, "bazarish-setup: %s\n", reason.c_str());
     }
-    dropFile(request);
-    return applied;
 }
 
 fs::path stateUnder(const Layout& layout, const std::string& state)
@@ -568,40 +594,47 @@ FrontCertificate frontSelfSigned(const fs::path& directory, const server::FrontS
     return made;
 }
 
-Changed frontApply(const Layout& layout, const FrontPaths& gatewayPaths, const FrontPaths& portalPaths)
+Changed frontApply(const Layout& layout, const fs::path& lockFile, const FrontPaths& gatewayPaths,
+    const FrontPaths& portalPaths)
 {
+    const Descriptor lock(
+        ::open(lockFile.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR));
+    if (lock.get() < 0) {
+        throw std::system_error(errno, std::generic_category(), "cannot open " + lockFile.string());
+    }
+    lockAlone(lock);
     Changed changed;
     if (installed(layout, Kind::eGateway)) {
-        const nlohmann::json gateway = configJson(layout, Kind::eGateway);
-        const std::string basePath = gateway.at("basePath").get<std::string>();
-        const std::string upstream = server::hostPort(
-            gateway.at("listen").at("host").get<std::string>(), gateway.at("listen").at("port").get<int>());
-        const std::optional<AppliedFront> applied = applyRequest(layout,
-            stateUnder(layout, gateway.at("state").get<std::string>()), server::kGatewayFront, gatewayPaths,
+        const nlohmann::json config = configJson(layout, Kind::eGateway);
+        applyRequest(layout, stateUnder(layout, config.at("state").get<std::string>()), server::kGatewayFront,
+            gatewayPaths,
             [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
-                return nginxSite(spec, basePath, upstream, certificate, gatewayPaths);
+                const std::optional<ConfigView::Endpoint> listen = ConfigView(config).endpoint("listen");
+                if (!listen.has_value()) {
+                    throw std::runtime_error("the gateway's config names no \"listen\" for its front to reach");
+                }
+                return nginxSite(spec, config.at("basePath").get<std::string>(),
+                    server::hostPort(listen->host, listen->port), certificate, gatewayPaths);
+            },
+            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
+                setGatewayAddress(layout, server::frontAddress(spec),
+                    certificate.has_value() ? tls::pinOfCertificate(certificate->certificate) : std::string());
             });
-        if (applied.has_value()) {
-            setGatewayAddress(layout, server::frontAddress(applied->spec),
-                applied->certificate.has_value() ? tls::pinOfCertificate(applied->certificate->certificate)
-                                                 : std::string());
-        }
     }
     if (installed(layout, Kind::eServerService)) {
         const fs::path state
             = stateUnder(layout, configJson(layout, Kind::eServerService).at("state").get<std::string>());
-        const std::optional<std::string> previous = siteText(state / server::kPortalFront.applied);
-        const std::string upstream = portalUpstream(layout);
-        const std::optional<AppliedFront> applied = applyRequest(layout, state, server::kPortalFront,
-            portalPaths, [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
-                return portalSite(spec, upstream, certificate, portalPaths);
+        applyRequest(layout, state, server::kPortalFront, portalPaths,
+            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
+                return portalSite(spec, portalUpstream(layout), certificate, portalPaths);
+            },
+            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>&) {
+                const std::optional<std::string> previous = siteText(state / server::kPortalFront.applied);
+                const std::string before = previous.has_value()
+                    ? server::frontAddress(server::frontSpecFrom(parseJson(*previous), server::FrontRole::ePortal))
+                    : std::string();
+                changed.merge(setPortalAddress(layout, server::frontAddress(spec), before));
             });
-        if (applied.has_value()) {
-            const std::string before = previous.has_value()
-                ? server::frontAddress(server::frontSpecFrom(parseJson(*previous), server::FrontRole::ePortal))
-                : std::string();
-            changed.merge(setPortalAddress(layout, server::frontAddress(applied->spec), before));
-        }
     }
     return changed;
 }

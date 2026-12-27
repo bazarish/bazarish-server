@@ -30,6 +30,35 @@ reloadUnits() {
     fi
 }
 
+# dpkg tells a package installed again after its removal, not purged, the version it once had, as
+# it does an upgrade; a mark of the removal tells the two apart. Root's own folder holds it.
+readonly kRemoved=/var/lib/bazarish-removed
+
+markRemoved() {
+    install -d -m 0755 "$kRemoved"
+    : > "$kRemoved/$1"
+}
+
+forgetRemoved() {
+    if [ -e "$kRemoved/$1" ]; then
+        rm "$kRemoved/$1"
+        rmdir --ignore-fail-on-non-empty "$kRemoved"
+    fi
+}
+
+# enableAtBoot <unit>
+enableAtBoot() {
+    case $(initSystem) in
+        systemd)
+            systemctl enable "$1.service"
+            ;;
+        openrc)
+            rc-update add "$1" default > /dev/null
+            ;;
+    esac
+    forgetRemoved "$1"
+}
+
 # enableService <unit>: on at boot from now on, and running now.
 enableService() {
     case $(initSystem) in
@@ -41,6 +70,7 @@ enableService() {
             rc-service "$1" start
             ;;
     esac
+    forgetRemoved "$1"
 }
 
 # restartIfEnabled <unit>
@@ -72,13 +102,16 @@ stopService() {
             fi
             ;;
     esac
+    if [ -n "${DPKG_MAINTSCRIPT_PACKAGE:-}" ]; then
+        markRemoved "$DPKG_MAINTSCRIPT_PACKAGE"
+    fi
 }
 
 # The first argument says what the package manager is doing: dpkg names it, rpm counts the
 # installed copies, and the apk hooks are told by the package build.
 isFirstInstall() {
     case "$1" in
-        configure) [ -z "${2:-}" ] ;;
+        configure) [ -z "${2:-}" ] || [ -e "$kRemoved/$DPKG_MAINTSCRIPT_PACKAGE" ] ;;
         1 | apk-install) true ;;
         *) false ;;
     esac

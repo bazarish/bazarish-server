@@ -83,7 +83,9 @@ still waits for; `bazarish-setup status` says it at any time.
 An upgrade or a reinstall leaves `/etc/bazarish` and `/var/lib/bazarish` exactly as
 they were and restarts only the units that are enabled; a unit the operator disabled
 stays disabled. `packaging/static/upgrade-test.sh` checks this byte by byte over an
-installed server, in a throwaway Debian container.
+installed server, in a throwaway Debian container. An install after a removal switches the
+service on, as a first install does; `packaging/static/enable-test.sh` checks what is on after
+each of these, in a Debian container that runs systemd.
 
 Removing a package leaves the nginx site of its front, `bazarish-gateway.conf` or
 `bazarish-portal.conf` in `/etc/nginx/conf.d` (`/etc/nginx/http.d` on Alpine), where it is.

@@ -6,13 +6,16 @@ case "$1" in
 esac
 reloadUnits
 bazarish-setup init "$kKind"
+kFirst=no
 if isFirstInstall "$@"; then
+    kFirst=yes
+fi
+readonly kFirst
+if [ "$kFirst" = yes ]; then
     if bazarish-setup ready "$kKind"; then
         enableService "$kUnit"
-    elif [ "$(initSystem)" = systemd ]; then
-        systemctl enable "$kUnit.service"
-    elif [ "$(initSystem)" = openrc ]; then
-        rc-update add "$kUnit" default > /dev/null
+    else
+        enableAtBoot "$kUnit"
     fi
 elif bazarish-setup ready "$kKind"; then
     restartIfEnabled "$kUnit"
@@ -24,10 +27,10 @@ case $(initSystem)-$kKind in
     *) exit 0 ;;
 esac
 if [ "$(initSystem)" = systemd ]; then
-    if isFirstInstall "$@"; then
+    if [ "$kFirst" = yes ]; then
         systemctl enable --now "$kFront"
     fi
-elif isFirstInstall "$@"; then
+elif [ "$kFirst" = yes ]; then
     rc-update add "$kFront" default > /dev/null
     rc-service "$kFront" restart
 else

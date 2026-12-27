@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <algorithm>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -42,6 +43,15 @@ public:
 
 private:
     std::atomic<bool> closed_{false};
+};
+
+class ResetStream {
+public:
+    std::size_t readSome(bazarish::ByteBuffer) { throw std::runtime_error("connection reset by peer"); }
+
+    void writeAll(bazarish::ByteView) {}
+
+    void close() {}
 };
 
 class SilentStream {
@@ -103,6 +113,18 @@ try {
     bazarish::facade::relay(peer, ends[0]);
     CHECK(std::chrono::steady_clock::now() - started < kQuickerThanDrain);
     CHECK(::close(ends[0]) == 0);
+
+    {
+        int broken[2] = {-1, -1};
+        CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, broken) == 0);
+        ResetStream gone;
+        std::thread relaying([&gone, &broken]() { bazarish::facade::relay(gone, broken[0]); });
+        char byte = 0;
+        CHECK(::read(broken[1], &byte, 1) == 0);
+        CHECK(::close(broken[1]) == 0);
+        relaying.join();
+        CHECK(::close(broken[0]) == 0);
+    }
 
     int quiet[2] = {-1, -1};
     CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, quiet) == 0);

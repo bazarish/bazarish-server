@@ -37,7 +37,12 @@ void relay(Stream& stream, const int fd,
         std::array<unsigned char, kPumpBufferBytes> buffer{};
         bool open = true;
         while (open) {
-            const std::size_t read = stream.readSome(buffer);
+            std::size_t read = 0;
+            try {
+                read = stream.readSome(buffer);
+            } catch (const std::exception& error) {
+                bazarish::log::debug("i2p relay: reading from the client failed: {}", error.what());
+            }
             if (read == 0) {
                 break;
             }

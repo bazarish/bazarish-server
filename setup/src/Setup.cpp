@@ -91,6 +91,12 @@ std::vector<std::string> socketKeysOf(const Kind kind)
     throw std::logic_error("a service kind without sockets");
 }
 
+bool mayBeAbsent(const Kind kind, const std::string& key)
+{
+    return key == kGatewayListen || key == kDirectListen
+        || (key == kOpsListen && (kind == Kind::eFacade || kind == Kind::eGateway));
+}
+
 bool hasFingerprint(const Kind kind)
 {
     return kind == Kind::eServerService || kind == Kind::eAdminPanel;
@@ -213,6 +219,7 @@ public:
             return;
         }
         ConfigFile(configOf(layout_, kind)).set(keys, value);
+        own(layout_, configOf(layout_, kind), false);
         changed_.insert(kind);
     }
 
@@ -227,13 +234,7 @@ public:
         set(kind, {key}, grown);
     }
 
-    Changed done() const
-    {
-        for (const Kind kind : changed_) {
-            own(layout_, configOf(layout_, kind), false);
-        }
-        return changed_;
-    }
+    const Changed& done() const { return changed_; }
 
 private:
     static std::string pointerOf(const std::vector<std::string>& keys)
@@ -276,7 +277,11 @@ std::string panelEntryName(const nlohmann::json& services, const Peer& peer, con
 
 void listInPanel(const Layout& layout, Edits& edits, const Peer& peer)
 {
-    const Socket& ops = peer.sockets.at(kOpsListen);
+    const auto found = peer.sockets.find(kOpsListen);
+    if (found == peer.sockets.end()) {
+        return;
+    }
+    const Socket& ops = found->second;
     const std::string url = urlOf(ops);
     const std::string kind = kindName(peer.kind);
     const bool single = peer.kind == Kind::eServerCore || peer.kind == Kind::eServerService;
@@ -348,6 +353,9 @@ Peer peerOf(const Layout& layout, const Kind kind, const bool dialledHere)
     for (const std::string& key : socketKeysOf(kind)) {
         const std::optional<ConfigView::Endpoint> bound = view.endpoint(key);
         if (!bound.has_value()) {
+            if (mayBeAbsent(kind, key)) {
+                continue;
+            }
             throw std::runtime_error(kindName(kind) + " has no \"" + key + "\"");
         }
         peer.sockets[key] = {dialledHere ? dialledHost(bound->host) : bound->host, bound->port};
@@ -453,6 +461,12 @@ Changed init(const Layout& layout, const Kind kind)
     if (installed(layout, kind)) {
         return {};
     }
+    std::vector<Peer> others;
+    std::vector<Kind> here;
+    for (const Kind other : installedKinds(layout)) {
+        here.push_back(other);
+        others.push_back(peerOf(layout, other, true));
+    }
     fs::create_directories(layout.configDir);
     const nlohmann::json config = freshConfig(layout, kind);
     const fs::path state = config.at(kState).get<std::string>();
@@ -460,24 +474,23 @@ Changed init(const Layout& layout, const Kind kind)
     fs::create_directories(state);
     requireOwnFolder(state);
     writePrivateFile(configOf(layout, kind), config.dump(kJsonIndent) + "\n");
-    const Peer made = peerOf(layout, kind, true);
-    own(layout, state, true);
-
-    Edits edits(layout);
-    std::vector<Kind> others;
-    for (const Kind other : installedKinds(layout)) {
-        if (other != kind) {
-            others.push_back(other);
+    // The config is what says a service is installed: one that was not finished must not stay.
+    try {
+        own(layout, configOf(layout, kind), false);
+        const Peer made = peerOf(layout, kind, true);
+        own(layout, state, true);
+        Edits edits(layout);
+        apply(layout, edits, made, here);
+        for (const Peer& other : others) {
+            apply(layout, edits, other, {kind});
         }
+        Changed changed = edits.done();
+        changed.insert(kind);
+        return changed;
+    } catch (...) {
+        fs::remove(configOf(layout, kind));
+        throw;
     }
-    apply(layout, edits, made, others);
-    for (const Kind other : others) {
-        apply(layout, edits, peerOf(layout, other, true), {kind});
-    }
-    Changed changed = edits.done();
-    changed.insert(kind);
-    own(layout, configOf(layout, kind), false);
-    return changed;
 }
 
 Peer localPeer(const Layout& layout, const Kind kind)
@@ -488,6 +501,11 @@ Peer localPeer(const Layout& layout, const Kind kind)
 std::string token(const Layout& layout, const Kind kind)
 {
     const Peer peer = peerOf(layout, kind, false);
+    for (const std::string& key : socketKeysOf(kind)) {
+        if (!peer.sockets.contains(key)) {
+            throw std::invalid_argument("the " + kindName(kind) + " has no \"" + key + "\" for another host to reach");
+        }
+    }
     nlohmann::json sockets = nlohmann::json::object();
     for (const auto& [key, socket] : peer.sockets) {
         if (oneOf(socket.host, kWildcards) || oneOf(socket.host, kLoopbacks)) {
@@ -554,10 +572,8 @@ Changed listenOn(const Layout& layout, const Kind kind, const std::string& addre
     }
     const Peer before = peerOf(layout, kind, true);
     Edits edits(layout);
-    for (const std::string& key : socketKeysOf(kind)) {
-        edits.set(kind, {key, "host"}, address);
-    }
     for (const auto& [key, socket] : before.sockets) {
+        edits.set(kind, {key, "host"}, address);
         relink(layout, edits, socket, {address, socket.port});
     }
     return edits.done();

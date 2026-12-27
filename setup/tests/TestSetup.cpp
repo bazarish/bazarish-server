@@ -321,6 +321,54 @@ void checkLinkedStateRefused(const fs::path& root)
     CHECK(!fs::exists(layout.configDir / (bazarish::setup::kindName(Kind::eGateway) + ".json")));
 }
 
+void eraseKey(const Layout& layout, const Kind kind, const char* const key)
+{
+    nlohmann::json config = bazarish::setup::configJson(layout, kind);
+    CHECK(config.erase(key) == 1);
+    bazarish::writeFileAtomic(bazarish::setup::configOf(layout, kind), config.dump());
+}
+
+void checkAbsentSockets(const fs::path& root)
+{
+    const Layout layout = layoutUnder(root);
+    CHECK(!bazarish::setup::init(layout, Kind::eServerCore).empty());
+    eraseKey(layout, Kind::eServerCore, "gatewayListen");
+    CHECK(!bazarish::setup::init(layout, Kind::eFacade).empty());
+    eraseKey(layout, Kind::eFacade, "opsListen");
+    CHECK(!bazarish::setup::init(layout, Kind::eAdminPanel).empty());
+    CHECK(reaches(bazarish::setup::configJson(layout, Kind::eFacade).at("messaging"),
+        bazarish::setup::configJson(layout, Kind::eServerCore).at("listen"), pinOf(layout, Kind::eServerCore)));
+    const nlohmann::json panel = bazarish::setup::configJson(layout, Kind::eAdminPanel);
+    CHECK(entryOf(panel, "server-core").is_object());
+    CHECK(entryOf(panel, "facade").is_null());
+    CHECK(bazarish::setup::status(layout).size() == 3);
+    CHECK(!bazarish::setup::listenOn(layout, Kind::eServerCore, kCoreAddress).empty());
+    CHECK(!bazarish::setup::configJson(layout, Kind::eServerCore).contains("gatewayListen"));
+    CHECK_THROWS(bazarish::setup::token(layout, Kind::eServerCore));
+}
+
+void checkInterruptedInit(const fs::path& root)
+{
+    const Layout layout = layoutUnder(root);
+    CHECK(!bazarish::setup::init(layout, Kind::eServerCore).empty());
+    const fs::path core = bazarish::setup::configOf(layout, Kind::eServerCore);
+    const std::string kept = bazarish::readFileText(core);
+    bazarish::writeFileAtomic(core, "{");
+    CHECK_THROWS(bazarish::setup::init(layout, Kind::eServerService));
+    CHECK(!bazarish::setup::installed(layout, Kind::eServerService));
+    bazarish::writeFileAtomic(core, kept);
+
+    const fs::path key = layout.stateDir / "server-service" / "ops-key.pem";
+    fs::create_directories(key);
+    CHECK_THROWS(bazarish::setup::init(layout, Kind::eServerService));
+    CHECK(!bazarish::setup::installed(layout, Kind::eServerService));
+    fs::remove(key);
+
+    CHECK(!bazarish::setup::init(layout, Kind::eServerService).empty());
+    CHECK(bazarish::setup::missing(layout, Kind::eServerService).empty());
+    CHECK(bazarish::setup::missing(layout, Kind::eServerCore).empty());
+}
+
 }  // namespace
 
 int main()
@@ -338,6 +386,8 @@ try {
     checkHosts(root / "hosts");
     checkLinkedStateRefused(root / "linked");
     checkPortalAddress(root / "portal");
+    checkAbsentSockets(root / "absent");
+    checkInterruptedInit(root / "interrupted");
 
     std::printf("TestSetup OK\n");
     return 0;

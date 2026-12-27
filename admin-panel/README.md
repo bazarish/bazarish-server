@@ -63,6 +63,13 @@ A sidebar with two views, drawn by a small script from the panel's own JSON API:
   quota, card or address takedown the messaging server has not yet received
   is tagged "server not updated".
 
+The settings of the portal and of each gateway have a Public address section: the
+domain or IP address, the port and the certificate the service's own host is asked to
+put nginx in front of it with, the same request the app makes
+(`gateway/README.md`). While the request is being applied the section says so, and a
+refusal is shown there. The panel's own settings invite another administrator with a
+link that works once within 10 minutes.
+
 The settings page of server-core, the server service, each facade and each gateway
 opens with a Logs section: the service's log level and, for server-core, a facade
 or a gateway, the level of libi2pd's lines in that log (`none`, `error`, `warn`,

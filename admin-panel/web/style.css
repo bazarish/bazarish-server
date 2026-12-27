@@ -1097,6 +1097,27 @@ body.centred {
     text-align: start;
 }
 
+.qr-sheet.invite-sheet {
+    width: min(28rem, 90vw);
+}
+
+.invite-sheet .qr-picture {
+    margin-inline: auto;
+}
+
+.invite-sheet .copy {
+    margin-top: 0.75rem;
+    direction: ltr;
+}
+
+.invite-sheet .controls {
+    justify-content: center;
+}
+
+.front-rows + .controls {
+    margin-top: 1.1rem;
+}
+
 .service-field {
     display: grid;
     gap: 0.35rem;

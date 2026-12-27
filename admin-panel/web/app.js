@@ -709,6 +709,22 @@
         });
     }
 
+    var kHttpPort = 80;
+    var kHttpsPort = 443;
+    var kFrontPollMs = 3000;
+    var kTlsKinds = [
+        { value: "selfsigned", label: N_("Self-signed"), hint: N_("Works with an IP address") },
+        { value: "letsencrypt", label: N_("Let's Encrypt"),
+            hint: N_("Needs a domain pointing to the server and port 80 open") },
+        { value: "none", label: N_("No TLS"),
+            hint: N_("For private networks and overlays such as Yggdrasil") }
+    ];
+    var kCovers = [
+        { value: "stub", label: N_("Placeholder page") },
+        { value: "proxy", label: N_("Another site") },
+        { value: "notfound", label: N_("Not found") }
+    ];
+
     var kLogLevels = ["error", "warn", "info", "debug"];
     var kI2pLogLevels = ["none", "error", "warn", "info", "debug"];
     var kServiceKinds = ["server-core", "server-service", "facade", "gateway"];
@@ -723,25 +739,49 @@
     var settingsTab = kSettingsTabs[0].id;
     var settingsItem = "";
 
+    function closeButton(sheet) {
+        var close = element("button", "btn btn-quiet", t("Close"));
+        close.type = "button";
+        close.addEventListener("click", function () { sheet.close(); });
+        return close;
+    }
+
+    function openSheet(sheet) {
+        sheet.addEventListener("close", function () { sheet.remove(); });
+        document.body.appendChild(sheet);
+        sheet.showModal();
+    }
+
+    function openQrSheet(svg) {
+        var sheet = element("dialog", "qr-sheet");
+        var picture = element("img", "qr-picture");
+        picture.alt = t("QR code");
+        picture.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+        sheet.addEventListener("click", function (event) {
+            if (event.target === sheet) {
+                sheet.close();
+            }
+        });
+        sheet.appendChild(picture);
+        sheet.appendChild(closeButton(sheet));
+        openSheet(sheet);
+        return sheet;
+    }
+
+    function openInviteSheet(invite) {
+        var sheet = openQrSheet(invite.qr);
+        sheet.classList.add("invite-sheet");
+        var buttons = element("div", "controls");
+        buttons.appendChild(window.bazarishCopy.button(t("Copy"), function () { return invite.link; }));
+        buttons.appendChild(sheet.lastChild);
+        sheet.appendChild(element("p", "hint", t("Open the link in the app of the account that will manage the server. It works once, for 10 minutes")));
+        sheet.appendChild(element("p", "copy", invite.link));
+        sheet.appendChild(buttons);
+    }
+
     function showQr(text) {
         api("POST", "/api/qr", { text: text }).then(function (answer) {
-            var sheet = element("dialog", "qr-sheet");
-            var picture = element("img", "qr-picture");
-            picture.alt = t("QR code");
-            picture.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(answer.svg);
-            var close = element("button", "btn btn-quiet", t("Close"));
-            close.type = "button";
-            close.addEventListener("click", function () { sheet.close(); });
-            sheet.addEventListener("close", function () { sheet.remove(); });
-            sheet.addEventListener("click", function (event) {
-                if (event.target === sheet) {
-                    sheet.close();
-                }
-            });
-            sheet.appendChild(picture);
-            sheet.appendChild(close);
-            document.body.appendChild(sheet);
-            sheet.showModal();
+            openQrSheet(answer.svg);
         }).catch(function (error) {
             window.alert(error.message);
         });
@@ -1124,6 +1164,141 @@
         });
     }
 
+    function frontUrl(spec) {
+        var plain = spec.tls === "none";
+        var host = spec.name.indexOf(":") >= 0 ? "[" + spec.name + "]" : spec.name;
+        return (plain ? "http://" : "https://") + host
+            + (spec.port === (plain ? kHttpPort : kHttpsPort) ? "" : ":" + spec.port);
+    }
+
+    function picker(choices, current) {
+        var select = element("select", "field");
+        choices.forEach(function (choice) {
+            var option = element("option", null, t(choice.label));
+            option.value = choice.value;
+            option.selected = choice.value === current;
+            select.appendChild(option);
+        });
+        return select;
+    }
+
+    function frontSheet(path, front, portal, onAsked) {
+        var shown = front.pending || front.applied
+            || { name: "", port: kHttpsPort, tls: "selfsigned", cover: "stub" };
+        var sheet = element("dialog", "qr-sheet service-sheet");
+        function labelled(title, control) {
+            var label = element("label", "service-field");
+            label.appendChild(element("span", "field-label", t(title)));
+            label.appendChild(control);
+            sheet.appendChild(label);
+            return label;
+        }
+        var name = element("input", "field");
+        name.type = "text";
+        name.value = shown.name;
+        labelled(N_("Domain or IP address"), name);
+        var port = element("input", "field");
+        port.type = "number";
+        port.min = String(kMinPort);
+        port.max = String(kMaxPort);
+        port.value = String(shown.port);
+        labelled(N_("Port"), port);
+        var kinds = portal ? kTlsKinds.filter(function (kind) { return kind.value !== "none"; }) : kTlsKinds;
+        var tls = picker(kinds, shown.tls);
+        var tlsHint = element("span", "hint");
+        labelled(N_("Certificate"), tls).appendChild(tlsHint);
+        var cover = picker(kCovers, shown.cover || "stub");
+        var proxyTo = element("input", "field");
+        proxyTo.type = "text";
+        proxyTo.placeholder = "https://example.com/";
+        proxyTo.value = shown.proxyTo || "";
+        var proxyField = null;
+        if (!portal) {
+            labelled(N_("For other visitors"), cover);
+            proxyField = labelled(N_("Site to show"), proxyTo);
+        }
+        function follow() {
+            tlsHint.textContent = t(kinds[tls.selectedIndex].hint);
+            if (proxyField) {
+                proxyField.hidden = cover.value !== "proxy";
+            }
+        }
+        tls.addEventListener("change", function () {
+            var plain = tls.value === "none";
+            if (Number(port.value) === (plain ? kHttpsPort : kHttpPort)) {
+                port.value = String(plain ? kHttpPort : kHttpsPort);
+            }
+            follow();
+        });
+        cover.addEventListener("change", follow);
+        follow();
+
+        var said = element("div");
+        var footer = element("div", "form-footer");
+        footer.appendChild(actionButton(N_("Apply"), "", function (done) {
+            var asked = { name: name.value.trim(), port: Number(port.value), tls: tls.value };
+            if (!portal) {
+                asked.cover = cover.value;
+                if (cover.value === "proxy") {
+                    asked.proxyTo = proxyTo.value.trim();
+                }
+            }
+            api("PUT", path, asked).then(function (answer) {
+                sheet.close();
+                onAsked(answer);
+            }).catch(function (error) {
+                said.replaceChildren(notice(error.message, "is-error"));
+                done();
+            });
+        }));
+        footer.appendChild(closeButton(sheet));
+        sheet.appendChild(said);
+        sheet.appendChild(footer);
+        openSheet(sheet);
+    }
+
+    function frontRows(block, target, hint, portal) {
+        var path = "/api/service-front?" + serviceQuery(target);
+        var box = element("div", "front-rows");
+        block.appendChild(box);
+        var waiting = false;
+
+        function draw(front) {
+            if (waiting && !front.pending && !front.error) {
+                renderSettings();
+                return;
+            }
+            waiting = Boolean(front.pending);
+            box.replaceChildren();
+            var row = readOnlyRow(box, N_("Web server"),
+                front.pending ? t("Applying...") : front.applied ? frontUrl(front.applied) : "", hint);
+            if (front.pending) {
+                window.setTimeout(load, kFrontPollMs);
+                return;
+            }
+            var change = element("button", "chip", t("Set up"));
+            change.type = "button";
+            change.addEventListener("click", function () { frontSheet(path, front, portal, draw); });
+            row.appendChild(change);
+            if (front.error) {
+                box.appendChild(notice(front.error, "is-error"));
+            }
+        }
+
+        function load() {
+            if (waiting && !content.contains(box)) {
+                return;
+            }
+            api("GET", path).then(draw).catch(function (error) {
+                box.replaceChildren(notice(error.message, "is-error"));
+                if (waiting) {
+                    window.setTimeout(load, kFrontPollMs);
+                }
+            });
+        }
+        load();
+    }
+
     function portRead(input, what) {
         var port = Number(input.value);
         if (!Number.isInteger(port) || port < kMinPort || port > kMaxPort) {
@@ -1254,6 +1429,10 @@
     }
 
     function renderPortalTab(form, data) {
+        frontRows(section(form, N_("Public address")), { kind: "server-service" },
+            N_("The server sets up the web server and the certificate. The address also serves the reseed."),
+            true);
+
         var consumer = data.loginConsumer || {};
         var signing = section(form, N_("Sign-in"));
         var name = fieldRow(signing, N_("Name"), consumer.name, {
@@ -1680,11 +1859,14 @@
                 route.dest + " -> " + route.host + ":" + route.port);
         });
 
-        var clients = section(form, N_("Clients"));
-        var publicAddress = fieldRow(clients, N_("Public address"), data.publicAddress, {
+        var reach = section(form, N_("Public address"));
+        frontRows(reach, { service: name }, N_("The server sets up the web server and the certificate"), false);
+        var publicAddress = fieldRow(reach, N_("Address"), data.publicAddress, {
             placeholder: "http(s)://address[:port]",
             hint: N_("Base URL for clients. Schemes https and http; the address is a domain, IPv4 or IPv6 (in square brackets)")
         });
+
+        var clients = section(form, N_("Clients"));
         var linkRow = readOnlyRow(clients, N_("Link"), data.link,
             N_("Give it only to your users"));
         if (data.link) {
@@ -1729,6 +1911,15 @@
         var admins = textareaBlock(who, N_("Administrators"), (data.admins || []).join("\n"),
             N_("52-character fingerprint"),
             N_("One fingerprint per line. The last one cannot be removed."));
+        controls(who).appendChild(actionButton(N_("Invite an administrator"), "btn-quiet", function (done) {
+            api("POST", "/api/admin/invite", {}).then(function (invite) {
+                done();
+                openInviteSheet(invite);
+            }).catch(function (error) {
+                done();
+                who.appendChild(notice(error.message, "is-error"));
+            });
+        }));
 
         var consumer = data.consumer || {};
         var signing = section(form, N_("Sign-in"));

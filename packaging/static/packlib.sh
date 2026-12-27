@@ -170,6 +170,12 @@ hookSet() {
     fi
 }
 
+# licensesInto <stage> <package> <notices>: the licence, and the notices of what is linked in.
+licensesInto() {
+    install -D -m 0644 LICENSE "$1/payload/usr/share/doc/$2/LICENSE"
+    install -D -m 0644 "$3" "$1/payload/usr/share/doc/$2/THIRD-PARTY-NOTICES"
+}
+
 # stripInto <built program> <installed path>
 stripInto() {
     install -D -m 0755 "$1" "$2"

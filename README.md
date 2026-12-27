@@ -216,4 +216,7 @@ that the result was checked by hand.
 
 ## License
 
-GPL-3.0, see `LICENSE`. The `common` submodule is MIT.
+GPL-3.0, see `LICENSE`. The `common` submodule is MIT. Every package carries the licence
+and the notices of the libraries linked into its programs, `LICENSE` and
+`THIRD-PARTY-NOTICES` in `/usr/share/doc/<package>`; the notices are
+`packaging/static/THIRD-PARTY-NOTICES` here.

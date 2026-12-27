@@ -18,6 +18,7 @@ esac
 cd "$kSource"
 packVersion
 readonly kStages=$kBuild/packages
+readonly kNotices=packaging/static/THIRD-PARTY-NOTICES
 rm -rf "$kStages"
 
 # openSUSE keeps certbot's timer, SELinux hosts the port tool and Alpine the cron service in
@@ -31,6 +32,7 @@ service() {
     local -r program=/usr/libexec/$1/$(basename "$3")
     # SELinux gives a service its own domain from libexec, not from lib.
     stripInto "$kBuild/$3" "$stage/payload$program"
+    licensesInto "$stage" "$1" "$kNotices"
     install -D -m 0644 "packaging/$1.service" "$stage/systemd/$1.service"
     local condition=":"
     if [ "$6" = yes ]; then
@@ -53,6 +55,7 @@ tree() {
 }
 
 stripInto "$kBuild/setup/bazarish-setup" "$kStages/bazarish-setup/payload/usr/bin/bazarish-setup"
+licensesInto "$kStages/bazarish-setup" bazarish-setup "$kNotices"
 install -D -m 0644 README.md "$kStages/bazarish-setup/payload/usr/share/doc/bazarish-setup/README.md"
 install -D -m 0755 packaging/openrc/bazarish-front "$kStages/bazarish-setup/openrc/bazarish-front"
 install -D -m 0755 packaging/openrc/bazarish-certbot "$kStages/bazarish-setup/daily/bazarish-certbot"

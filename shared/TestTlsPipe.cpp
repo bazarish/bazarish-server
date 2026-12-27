@@ -18,9 +18,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <future>
+#include <iomanip>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -73,6 +76,33 @@ std::string readAll(TlsPipe& pipe, const std::size_t want)
     return out;
 }
 
+// proc_net_tcp: the timer that runs on a connection, 2 for keepalive.
+std::size_t probedEnds(const int port)
+{
+    constexpr char kEstablished[] = "01";
+    constexpr char kKeepAliveTimer[] = "02:";
+    std::ostringstream named;
+    named << ':' << std::hex << std::uppercase << std::setw(4) << std::setfill('0') << port;
+    std::ifstream table("/proc/net/tcp");
+    std::string row;
+    std::size_t probed = 0;
+    while (std::getline(table, row)) {
+        std::istringstream fields(row);
+        std::string slot;
+        std::string local;
+        std::string remote;
+        std::string state;
+        std::string queues;
+        std::string timer;
+        fields >> slot >> local >> remote >> state >> queues >> timer;
+        if ((local.ends_with(named.str()) || remote.ends_with(named.str())) && state == kEstablished
+            && timer.starts_with(kKeepAliveTimer)) {
+            ++probed;
+        }
+    }
+    return probed;
+}
+
 }  // namespace
 
 int main()
@@ -101,6 +131,7 @@ try {
         const std::string answer = "back";
         served->writeAll(bazarish::viewOf(answer));
         CHECK(readAll(*client, answer.size()) == answer);
+        CHECK(testutil::waitFor([&listener]() { return probedEnds(listener.port()) == 2; }));
 
         std::mutex mutex;
         std::condition_variable told;

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <stop_token>
 #include <string>
 
 namespace bazarish::gateway {
@@ -39,8 +40,10 @@ struct ServerLink {
 };
 
 std::unique_ptr<Conduit> overI2p(std::unique_ptr<i2p::Stream> stream);
-std::unique_ptr<Conduit> overTls(const DirectRoute& route, std::chrono::seconds deadline);
+std::unique_ptr<Conduit> overTls(
+    const DirectRoute& route, std::chrono::seconds deadline, const std::stop_token& stop);
 std::unique_ptr<Conduit> overServer(const ServerLink& server, const tls::Credential& own,
-    const std::string& to, const std::string& from, std::chrono::seconds deadline);
+    const std::string& to, const std::string& from, std::chrono::seconds deadline,
+    const std::stop_token& stop);
 
 }  // namespace bazarish::gateway

@@ -525,6 +525,7 @@ void Gateway::bindOps()
 void Gateway::stop()
 {
     const bool wasRunning = running_.exchange(false);
+    stopping_.request_stop();
     statusBell_->ring();
     if (wasRunning && status_.joinable()) {
         status_.join();
@@ -1831,10 +1832,10 @@ void Gateway::dial(const std::shared_ptr<Session>& session,
     } else {
         try {
             if (route.has_value()) {
-                opened = overTls(*route, deadline);
+                opened = overTls(*route, deadline, stopping_.get_token());
             } else if (server.has_value()) {
                 opened = overServer(
-                    server->first, server->second, host, from->publicBase64, deadline);
+                    server->first, server->second, host, from->publicBase64, deadline, stopping_.get_token());
             } else {
                 const auto until = std::chrono::steady_clock::now() + deadline;
                 why = "the host's lease set was not found within the deadline";
@@ -2666,7 +2667,7 @@ void Gateway::linkLoop()
         }
         try {
             const std::shared_ptr<server::TlsPipe> pipe
-                = server::TlsPipe::dial(link.host, link.port, link.pin, kServerHandshake, own);
+                = server::TlsPipe::dial(link.host, link.port, link.pin, kServerHandshake, own, stopping_.get_token());
             {
                 const std::lock_guard<std::mutex> lock(linkMutex_);
                 watch_ = pipe;

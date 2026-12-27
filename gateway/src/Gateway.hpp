@@ -29,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stop_token>
 #include <thread>
 #include <string>
 #include <utility>
@@ -246,6 +247,7 @@ private:
         std::shared_ptr<std::atomic<bool>> done;
     };
     std::list<DialThread> dialThreads_;
+    std::stop_source stopping_;
     // Ended by the client, under mutex_: joined once both of their threads are done.
     std::list<std::shared_ptr<StreamEntry>> ended_;
     std::int64_t startedAt_ = 0;

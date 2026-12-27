@@ -17,6 +17,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <netinet/in.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -26,6 +31,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace bazarish;
@@ -35,6 +41,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr std::chrono::seconds kDeadline{5};
+constexpr std::chrono::milliseconds kOutOfDescriptorsFor{300};
 constexpr std::size_t kLineBytes = 64 * 1024;
 constexpr int kDelegationDays = 1;
 constexpr std::size_t kAccountIdBytes = 32;
@@ -202,6 +209,33 @@ try {
         CHECK(answeredOk(*other));
         CHECK(deliver(*other, contactRequest(servingPublic, alice, "via-gateway-2", payload), payload)
                   .delivered);
+    }
+
+    {
+        const int client = ::socket(AF_INET, SOCK_STREAM, 0);
+        CHECK(client >= 0);
+        rlimit kept{};
+        CHECK(::getrlimit(RLIMIT_NOFILE, &kept) == 0);
+        const rlimit few{static_cast<rlim_t>(client) + 1, kept.rlim_max};
+        CHECK(::setrlimit(RLIMIT_NOFILE, &few) == 0);
+        std::vector<int> taken;
+        for (int spare = ::dup(client); spare >= 0; spare = ::dup(client)) {
+            taken.push_back(spare);
+        }
+        sockaddr_in at{};
+        at.sin_family = AF_INET;
+        at.sin_port = htons(static_cast<std::uint16_t>(port));
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        const int connected = ::connect(client, reinterpret_cast<const sockaddr*>(&at), sizeof(at));
+        std::this_thread::sleep_for(kOutOfDescriptorsFor);
+        CHECK(::setrlimit(RLIMIT_NOFILE, &kept) == 0);
+        for (const int spare : taken) {
+            CHECK(::close(spare) == 0);
+        }
+        CHECK(connected == 0 && ::close(client) == 0);
+        const std::unique_ptr<TlsPipe> after
+            = streamTo(port, server, gateway, aliceServed.dest, "third-sender");
+        CHECK(answeredOk(*after));
     }
 
     link.setGateways({});

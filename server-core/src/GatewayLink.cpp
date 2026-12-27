@@ -7,6 +7,7 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/post.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -24,6 +25,7 @@ namespace bazarish::server {
 namespace {
 
 constexpr std::chrono::seconds kHandshake{10};
+constexpr std::chrono::seconds kAcceptPause{1};
 constexpr std::size_t kMaxPrefaceBytes = 4096;
 constexpr std::size_t kMaxHandlers = 64;
 
@@ -38,6 +40,7 @@ void answer(TlsPipe& pipe, const bool ok)
 struct GatewayLink::Impl {
     asio::io_context io;
     tcp::acceptor acceptor{io};
+    asio::steady_timer pause{io};
 };
 
 GatewayLink::GatewayLink(
@@ -76,6 +79,7 @@ void GatewayLink::stop()
     asio::post(impl_->io, [this]() {
         boost::system::error_code ignored;
         impl_->acceptor.close(ignored);
+        impl_->pause.cancel();
     });
     loop_.join();
     // Outside the lock: the last hold on a pipe joins its loop, which may want the lock.
@@ -137,6 +141,13 @@ void GatewayLink::accept()
             if (failure) {
                 if (running_.load()) {
                     bazarish::log::warn("gateway link: accept failed: {}", failure.message());
+                    // Out of descriptors, accept fails again at once until one is given back.
+                    impl_->pause.expires_after(kAcceptPause);
+                    impl_->pause.async_wait([this](const boost::system::error_code& woken) {
+                        if (!woken) {
+                            accept();
+                        }
+                    });
                 }
                 return;
             }

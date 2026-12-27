@@ -14,17 +14,20 @@
 
 #include <openssl/ssl.h>
 
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <condition_variable>
 #include <deque>
 #include <future>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -40,8 +43,24 @@ namespace {
 constexpr std::size_t kChunkBytes = 16 * 1024;
 constexpr std::size_t kMaxInboxChunks = 16;
 constexpr std::size_t kMaxInboxBytes = kMaxInboxChunks * kChunkBytes;
+constexpr int kKeepAliveIdleSeconds = 30;
+constexpr int kKeepAliveEverySeconds = 10;
+constexpr int kKeepAliveProbes = 3;
 
 using Written = std::shared_ptr<std::promise<boost::system::error_code>>;
+
+void probeWhenIdle(const int socket)
+{
+    const auto set = [socket](const int level, const int option, const int value) {
+        if (::setsockopt(socket, level, option, &value, sizeof(value)) != 0) {
+            throw std::system_error(errno, std::generic_category(), "tls pipe: no keepalive");
+        }
+    };
+    set(SOL_SOCKET, SO_KEEPALIVE, 1);
+    set(IPPROTO_TCP, TCP_KEEPIDLE, kKeepAliveIdleSeconds);
+    set(IPPROTO_TCP, TCP_KEEPINTVL, kKeepAliveEverySeconds);
+    set(IPPROTO_TCP, TCP_KEEPCNT, kKeepAliveProbes);
+}
 
 ssl::context contextFor(const ssl::context::method method,
     const std::optional<std::reference_wrapper<const tls::Credential>>& own)
@@ -64,10 +83,10 @@ struct TlsPipe::Impl {
     {
     }
 
-    void finish(const std::chrono::seconds deadline, const char* const what)
+    void finish(const std::chrono::steady_clock::time_point until, const char* const what)
     {
         io.restart();
-        io.run_for(deadline);
+        io.run_until(until);
         if (failure == asio::error::would_block) {
             throw std::runtime_error(std::string("tls pipe: ") + what + " took too long");
         }
@@ -78,6 +97,7 @@ struct TlsPipe::Impl {
 
     void begin()
     {
+        probeWhenIdle(stream.next_layer().native_handle());
         io.restart();
         alive.emplace(asio::make_work_guard(io));
         readNext();
@@ -179,23 +199,26 @@ TlsPipe::~TlsPipe()
 }
 
 std::unique_ptr<TlsPipe> TlsPipe::dial(const std::string& host, const int port,
-    const std::string& pin, const std::chrono::seconds deadline,
-    const std::optional<std::reference_wrapper<const tls::Credential>> own)
+    const std::string& pin, const std::chrono::steady_clock::duration deadline,
+    const std::optional<std::reference_wrapper<const tls::Credential>> own, const std::stop_token& stop)
 {
+    const std::chrono::steady_clock::time_point until = std::chrono::steady_clock::now() + deadline;
     auto impl = std::make_unique<Impl>(ssl::context::tls_client, own);
     impl->stream.set_verify_mode(ssl::verify_none);
     tcp::resolver resolver(impl->io);
     const tcp::resolver::results_type found = resolver.resolve(host, std::to_string(port));
     Impl& raw = *impl;
+    const std::stop_callback calledOff(
+        stop, [&raw]() { asio::post(raw.io, [&raw]() { raw.shut(); }); });
     asio::async_connect(raw.stream.next_layer(), found,
         [&raw](const boost::system::error_code& code, const tcp::endpoint&) {
             raw.failure = code;
         });
-    raw.finish(deadline, "connecting");
+    raw.finish(until, "connecting");
     raw.failure = asio::error::would_block;
     raw.stream.async_handshake(ssl::stream_base::client,
         [&raw](const boost::system::error_code& code) { raw.failure = code; });
-    raw.finish(deadline, "the handshake");
+    raw.finish(until, "the handshake");
     raw.peerPin = tls::pinOf(raw.stream.native_handle());
     if (raw.peerPin != pin) {
         throw std::runtime_error("tls pipe: the key is not the pinned one");
@@ -214,7 +237,7 @@ std::unique_ptr<TlsPipe> TlsPipe::serve(const int protocolFamily, const int sock
     Impl& raw = *impl;
     raw.stream.async_handshake(ssl::stream_base::server,
         [&raw](const boost::system::error_code& code) { raw.failure = code; });
-    raw.finish(deadline, "the handshake");
+    raw.finish(std::chrono::steady_clock::now() + deadline, "the handshake");
     raw.peerPin = tls::pinOf(raw.stream.native_handle());
     raw.begin();
     return std::make_unique<TlsPipe>(Made{}, std::move(impl));
@@ -301,7 +324,7 @@ void TlsPipe::close()
     asio::post(impl.io, [&impl]() { impl.shut(); });
 }
 
-void TlsPipe::closeAfter(const std::chrono::seconds wait)
+void TlsPipe::closeAfter(const std::chrono::steady_clock::duration wait)
 {
     Impl& impl = *impl_;
     asio::post(impl.io, [&impl, wait]() {

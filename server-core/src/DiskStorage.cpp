@@ -680,38 +680,49 @@ void DiskStorage::purgeExpired(const std::int64_t receivedBefore, const std::int
             users.push_back(userEntry.path());
         }
     }
-    const std::int64_t storedBeforeMs = storedBefore * kMillisPerSecond;
     for (const fs::path& userPath : users) {
         const std::lock_guard<std::mutex> lock(mutex_);
         const std::string user = userPath.filename().string();
-        for (const std::string& blobId : listDirectoryNames(userPath / "blobs")) {
-            const fs::path metaPath = userPath / "meta" / (blobId + ".json");
-            std::error_code ec;
-            if (fs::exists(metaPath, ec) && !ec && arrivalOf(readJsonFile(metaPath)) < storedBeforeMs) {
-                removeItem(user, blobId);
-            }
+        try {
+            purgeUserLocked(user, receivedBefore, storedBefore);
+        } catch (const std::exception& error) {
+            bazarish::log::warn("the mailbox of {} was not swept: {}", bazarish::log::redact(user), error.what());
         }
-        bool silenced = false;
-        for (const std::string& name : listDirectoryNames(userPath / kDevicesDir)) {
-            const std::string clientId = fs::path(name).stem().string();
-            if (fs::exists(userPath / "clients" / clientId)
-                && readJsonFile(userPath / kDevicesDir / name).at(kAskedAtField).get<std::int64_t>()
-                    < storedBefore) {
-                unregisterLocked(user, clientId);
-                silenced = true;
-            }
+    }
+}
+
+void DiskStorage::purgeUserLocked(
+    const std::string& user, const std::int64_t receivedBefore, const std::int64_t storedBefore)
+{
+    const fs::path userPath = userDir(user);
+    const std::int64_t storedBeforeMs = storedBefore * kMillisPerSecond;
+    for (const std::string& blobId : listDirectoryNames(userPath / "blobs")) {
+        const fs::path metaPath = userPath / "meta" / (blobId + ".json");
+        std::error_code ec;
+        if (fs::exists(metaPath, ec) && !ec && arrivalOf(readJsonFile(metaPath)) < storedBeforeMs) {
+            removeItem(user, blobId);
         }
-        if (silenced) {
-            bumpDevicesLocked(user);
+    }
+    bool silenced = false;
+    for (const std::string& name : listDirectoryNames(userPath / kDevicesDir)) {
+        const std::string clientId = fs::path(name).stem().string();
+        if (fs::exists(userPath / "clients" / clientId)
+            && readJsonFile(userPath / kDevicesDir / name).at(kAskedAtField).get<std::int64_t>()
+                < storedBefore) {
+            unregisterLocked(user, clientId);
+            silenced = true;
         }
-        for (const std::string& deliveryId : listDirectoryNames(userPath / "seen")) {
-            const fs::path marker = userPath / "seen" / deliveryId;
-            std::ifstream in(marker, std::ios::binary);
-            std::int64_t receivedAt = 0;
-            if (!(in >> receivedAt) || receivedAt < receivedBefore) {
-                std::error_code ignored;
-                fs::remove(marker, ignored);
-            }
+    }
+    if (silenced) {
+        bumpDevicesLocked(user);
+    }
+    for (const std::string& deliveryId : listDirectoryNames(userPath / "seen")) {
+        const fs::path marker = userPath / "seen" / deliveryId;
+        std::ifstream in(marker, std::ios::binary);
+        std::int64_t receivedAt = 0;
+        if (!(in >> receivedAt) || receivedAt < receivedBefore) {
+            std::error_code ignored;
+            fs::remove(marker, ignored);
         }
     }
 }

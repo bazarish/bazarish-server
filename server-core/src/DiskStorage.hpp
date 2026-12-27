@@ -122,6 +122,8 @@ private:
     std::uint64_t usageLocked(const std::string& user) const;
     std::uint64_t chargedLocked(const std::string& user) const;
     std::size_t countHeldLocked(const std::string& user, const std::string& deliveryClass);
+    void purgeUserLocked(
+        const std::string& user, std::int64_t receivedBefore, std::int64_t storedBefore);
     void removeItem(const std::string& user, const std::string& blobId);
     void tellChanged(const std::string& user) const;
     void unregisterLocked(const std::string& user, const std::string& clientId);

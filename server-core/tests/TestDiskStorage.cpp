@@ -313,6 +313,23 @@ try {
         CHECK(aging.hasSeen(carol, "untaken"));
     }
 
+    {
+        const testutil::ScratchDir brokenScratch("storage-broken-test");
+        DiskStorage broken(brokenScratch.path());
+        const std::vector<std::string> owners{makeUser(0x09), makeUser(0x0a), makeUser(0x0b)};
+        for (const std::string& owner : owners) {
+            CHECK(broken.putBlob(owner, "expired", blob, "content", kQuota, kNow)
+                == DiskStorage::PutResult::eStored);
+        }
+        const std::filesystem::path users = brokenScratch.path() / "users";
+        const std::string sweptFirst = std::filesystem::directory_iterator(users)->path().filename().string();
+        std::ofstream(users / sweptFirst / "meta" / "expired.json") << "{";
+        broken.purgeExpired(kNow, nowSeconds() + 1);
+        for (const std::string& owner : owners) {
+            CHECK(broken.hasBlob(owner, "expired") == (owner == sweptFirst));
+        }
+    }
+
     CHECK(!storage.hasSeen(bob, "nonce-fresh"));
     CHECK(storage.putBlob(bob, "nonce-fresh", blob, "content", kQuota, kNow + 100)
         == DiskStorage::PutResult::eStored);

@@ -545,9 +545,7 @@ void Gateway::stop()
         const std::lock_guard<std::mutex> lock(mutex_);
         held = sessions_.drain();
     }
-    for (const std::shared_ptr<Session>& session : held) {
-        retire(session);
-    }
+    retire(held);
     torrents_.stop();
     reapStreams(true);
     reapDials(true);
@@ -807,8 +805,8 @@ void Gateway::bindSession(
             connections_.emplace(socket, connection);
         }
     }
+    retire(swept);
     for (const std::shared_ptr<Session>& gone : swept) {
-        retire(gone);
         closeSockets(gone);
     }
     if (full) {
@@ -834,47 +832,64 @@ void Gateway::topUpTickets(const std::shared_ptr<Session>& session, const http::
     socket->send(encodeJson(FrameType::eTickets, 0, {{"tickets", tickets}}));
 }
 
-void Gateway::retire(const std::shared_ptr<Session>& session)
+void Gateway::endAll(const std::vector<std::shared_ptr<StreamEntry>>& streams)
 {
+    for (const std::shared_ptr<StreamEntry>& stream : streams) {
+        stream->running.store(false);
+    }
+    wakeFlows();
+    for (const std::shared_ptr<StreamEntry>& stream : streams) {
+        if (stream->stream) {
+            stream->stream->close();
+        }
+    }
+    for (const std::shared_ptr<StreamEntry>& stream : streams) {
+        joinTaken(stream->reader);
+        joinTaken(stream->writer);
+    }
+}
+
+void Gateway::retire(const std::vector<std::shared_ptr<Session>>& sessions)
+{
+    if (sessions.empty()) {
+        return;
+    }
     std::vector<std::shared_ptr<EndpointEntry>> endpoints;
     std::vector<std::shared_ptr<StreamEntry>> streams;
     bool publishedGone = false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto& [id, endpoint] : session->endpoints) {
-            (void)id;
-            publishedGone = publishedGone || endpoint->published;
-            unpublishLocked(*endpoint);
-            endpoint->running.store(false);
-            endpoints.push_back(endpoint);
+        for (const std::shared_ptr<Session>& session : sessions) {
+            for (const auto& [id, endpoint] : session->endpoints) {
+                (void)id;
+                publishedGone = publishedGone || endpoint->published;
+                unpublishLocked(*endpoint);
+                endpoint->running.store(false);
+                endpoints.push_back(endpoint);
+            }
+            for (const auto& [id, stream] : session->streams) {
+                (void)id;
+                streams.push_back(stream);
+            }
+            session->endpoints.clear();
+            session->streams.clear();
+            session->retired = true;
         }
-        flowChanged_.notify_all();
-        for (const auto& [id, stream] : session->streams) {
-            (void)id;
-            streams.push_back(stream);
-        }
-        session->endpoints.clear();
-        session->streams.clear();
-        session->retired = true;
     }
-    torrents_.drop(*session);
+    for (const std::shared_ptr<Session>& session : sessions) {
+        torrents_.drop(*session);
+    }
     for (const std::shared_ptr<StreamEntry>& stream : streams) {
         orphan(stream);
-        stream->running.store(false);
-        wakeFlows();
-        if (stream->stream) {
-            stream->stream->close();
-        }
-        joinTaken(stream->reader);
     }
     for (const std::shared_ptr<EndpointEntry>& endpoint : endpoints) {
         if (endpoint->endpoint) {
             endpoint->endpoint->stop();
         }
-        joinTaken(endpoint->worker);
     }
-    for (const std::shared_ptr<StreamEntry>& stream : streams) {
-        joinTaken(stream->writer);
+    endAll(streams);
+    for (const std::shared_ptr<EndpointEntry>& endpoint : endpoints) {
+        joinTaken(endpoint->worker);
     }
     if (publishedGone) {
         dropUnrouted();
@@ -1597,14 +1612,8 @@ std::shared_ptr<EndpointEntry> Gateway::stopEndpoint(
     }
     for (const std::shared_ptr<StreamEntry>& stranded : orphans) {
         orphan(stranded);
-        stranded->running.store(false);
-        wakeFlows();
-        if (stranded->stream) {
-            stranded->stream->close();
-        }
-        joinTaken(stranded->reader);
-        joinTaken(stranded->writer);
     }
+    endAll(orphans);
     joinTaken(entry->worker);
     return entry;
 }
@@ -2392,34 +2401,19 @@ void Gateway::endStream(const std::shared_ptr<StreamEntry>& entry, const bool re
 
 void Gateway::reapStreams(const bool all)
 {
-    std::list<std::shared_ptr<StreamEntry>> finished;
+    std::vector<std::shared_ptr<StreamEntry>> finished;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         for (auto it = ended_.begin(); it != ended_.end();) {
             if (all || ((*it)->readerDone.load() && (*it)->writerDone.load())) {
-                finished.splice(finished.end(), ended_, it++);
+                finished.push_back(std::move(*it));
+                it = ended_.erase(it);
             } else {
                 ++it;
             }
         }
-        if (all) {
-            for (const std::shared_ptr<StreamEntry>& entry : finished) {
-                entry->running.store(false);
-            }
-        }
     }
-    flowChanged_.notify_all();
-    for (const std::shared_ptr<StreamEntry>& entry : finished) {
-        if (all && entry->stream) {
-            entry->stream->close();
-        }
-        if (entry->reader.joinable()) {
-            entry->reader.join();
-        }
-        if (entry->writer.joinable()) {
-            entry->writer.join();
-        }
-    }
+    endAll(finished);
 }
 
 void Gateway::onResume(const std::shared_ptr<Session>& session,
@@ -2494,8 +2488,8 @@ void Gateway::statusLoop()
             const std::lock_guard<std::mutex> lock(mutex_);
             swept = sessions_.sweep(nowSeconds());
         }
+        retire(swept);
         for (const std::shared_ptr<Session>& gone : swept) {
-            retire(gone);
             closeSockets(gone);
         }
         for (const http::SocketPtr& late : lateOpenings()) {

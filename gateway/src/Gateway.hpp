@@ -172,7 +172,8 @@ private:
     void endStream(const std::shared_ptr<StreamEntry>& entry, bool reset);
     void joinTaken(std::thread& slot);
     void orphan(const std::shared_ptr<StreamEntry>& entry);
-    void retire(const std::shared_ptr<Session>& session);
+    void endAll(const std::vector<std::shared_ptr<StreamEntry>>& streams);
+    void retire(const std::vector<std::shared_ptr<Session>>& sessions);
     void closeSockets(const std::shared_ptr<Session>& session);
 
     struct Local {

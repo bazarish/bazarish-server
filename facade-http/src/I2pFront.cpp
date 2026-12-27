@@ -26,7 +26,6 @@ namespace {
 constexpr int kAcceptTimeoutSeconds = 30;
 // Endpoint::waitReady takes a bound; the wait for a lease set has none.
 constexpr std::chrono::seconds kReadyWaitSlice{60};
-constexpr std::size_t kMaxRelaysInFlight = 256;
 constexpr std::size_t kMaxRelaysPerPeer = 16;
 
 int connectLocal(const std::string& host, const int port)
@@ -170,9 +169,9 @@ void I2pFront::acceptLoop()
                 options_.localHost, options_.localPort);
             continue;
         }
-        if (reapRelays(false) >= kMaxRelaysInFlight) {
-            bazarish::log::warn("i2p front: {} relays already in flight; refusing one",
-                kMaxRelaysInFlight);
+        if (reapRelays(false) >= options_.maxConnections) {
+            bazarish::log::warn("i2p front: {} connections already open, as many as maxConnections; refusing one",
+                options_.maxConnections);
             ::close(fd);
             stream->close();
             continue;

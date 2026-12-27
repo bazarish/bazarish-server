@@ -16,6 +16,8 @@
 
 namespace bazarish::facade {
 
+inline constexpr std::size_t kDefaultMaxConnections = 256;
+
 class I2pFront {
 public:
     struct Options {
@@ -26,6 +28,7 @@ public:
         int tunnelQuantity = bazarish::i2p::kDefaultTunnelQuantity;
         std::string samHost;
         int samPort = 0;
+        std::size_t maxConnections = kDefaultMaxConnections;
     };
 
     I2pFront(Options options, bazarish::i2p::Keys keys);

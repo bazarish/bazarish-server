@@ -73,6 +73,13 @@ tunnel quantity are the same over SAM. That router keeps its own log and status:
 `i2p.logLevel` is refused at start and in the settings, and `/router` on the ops
 socket answers 503.
 
+`maxConnections` is how many connections from clients the facade holds at once,
+from 1 to 16384; 256 when absent. Every connected device keeps one open for its mail
+and opens more for its other requests, and a connection past the limit is closed
+unanswered with a warning in the log. A connection takes two threads and three
+descriptors. A server with more devices than one facade holds takes another facade:
+clients go through the facades of the descriptor in turn.
+
 `directListen` opens a third socket serving exactly what the I2P destination
 serves, over TLS with the same certificate. It is for a gateway the same
 operator runs: given a route, that gateway dials this address instead of the

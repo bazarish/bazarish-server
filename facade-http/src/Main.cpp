@@ -16,6 +16,7 @@
 #include <bazarish/Log.hpp>
 #include <bazarish/Tls.hpp>
 
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -34,6 +35,8 @@ constexpr int kDefaultTunnelQuantity = 16;
 constexpr unsigned kLoopbackFirstOctet = 127;
 constexpr unsigned kFirstOctetShift = 24;
 constexpr int kMaxPort = 65535;
+// A connection takes three descriptors of the 65536 the service is given.
+constexpr std::int64_t kMostConnections = 16384;
 
 bool loopbackIpv4(const std::string& host)
 {
@@ -110,6 +113,13 @@ int main(const int argc, const char** argv)
     if (tunnelQuantity < 1 || tunnelQuantity > bazarish::i2p::kMaxTunnelQuantity) {
         std::fprintf(stderr, "config: i2p.tunnelQuantity is between 1 and %d\n",
             bazarish::i2p::kMaxTunnelQuantity);
+        return 2;
+    }
+    const std::int64_t maxConnections
+        = config.number("maxConnections", bazarish::facade::kDefaultMaxConnections);
+    if (maxConnections < 1 || maxConnections > kMostConnections) {
+        std::fprintf(stderr, "config: maxConnections is between 1 and %lld\n",
+            static_cast<long long>(kMostConnections));
         return 2;
     }
     std::string samHost;
@@ -206,6 +216,7 @@ int main(const int argc, const char** argv)
     frontOptions.tunnelQuantity = tunnelQuantity;
     frontOptions.samHost = samHost;
     frontOptions.samPort = samPort;
+    frontOptions.maxConnections = static_cast<std::size_t>(maxConnections);
     bazarish::facade::I2pFront i2pFront(frontOptions, address->keys);
     options.routerStatus = [&i2pFront]() { return i2pFront.routerStatus(); };
 

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -26,7 +27,9 @@ struct HeldCard {
 };
 using GetCardFn = std::function<std::optional<HeldCard>(const std::string& fingerprint)>;
 
-void federationServeFrame(const std::string& headerLine,
+using ExpectFn = std::function<void(std::size_t announced)>;
+
+void federationServeFrame(const std::string& headerLine, const ExpectFn& expect,
     const std::function<Bytes(std::size_t)>& readPayload,
     const std::function<void(const std::string&)>& writeReply, DeliveryEngine& engine,
     std::int64_t now, const Key& sealingKey, const std::string& owner, const GetCardFn& getCard,
@@ -35,16 +38,26 @@ void federationServeFrame(const std::string& headerLine,
 inline constexpr std::size_t kDiscardChunkBytes = 64 * 1024;
 inline constexpr std::size_t kMaxDiscardBytes = 4 * kMaxMessagePayloadBytes;
 
+inline constexpr std::chrono::seconds kServeDeadline{45};
+// The slowest a stream is still expected to carry a payload, as the sending client counts it.
+inline constexpr std::size_t kSlowestDeliveryBytesPerSecond = 8 * 1024;
+
+constexpr std::chrono::seconds serveDeadlineFor(const std::size_t announced)
+{
+    return kServeDeadline
+        + std::chrono::seconds(std::min(announced, kMaxMessagePayloadBytes) / kSlowestDeliveryBytesPerSecond);
+}
+
 template <class Stream>
 void federationServeOnce(Stream& stream, DeliveryEngine& engine, const std::int64_t now,
     const std::string& peerDest, const Key& sealingKey, const std::string& owner,
-    const GetCardFn& getCard)
+    const GetCardFn& getCard, const ExpectFn& expect)
 {
     detail::FrameReader<Stream> reader(stream);
     try {
         const std::string headerLine = reader.line();
         federationServeFrame(
-        headerLine,
+        headerLine, expect,
         [&reader](std::size_t len) {
             const std::size_t keep = std::min<std::size_t>(len, kMaxMessagePayloadBytes + 1);
             Bytes payload(keep);

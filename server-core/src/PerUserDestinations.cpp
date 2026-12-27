@@ -164,11 +164,18 @@ void PerUserDestinations::reapRetired()
     }
 }
 
-void PerUserDestinations::watchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream)
+void PerUserDestinations::watchStream(
+    const std::shared_ptr<bazarish::i2p::Stream>& stream, const std::chrono::seconds deadline)
 {
+    const std::chrono::steady_clock::time_point due = std::chrono::steady_clock::now() + deadline;
     const std::lock_guard<std::mutex> lock(watchMutex_);
-    watched_.emplace_back(stream,
-        std::chrono::steady_clock::now() + std::chrono::seconds(kServeDeadlineSeconds));
+    for (auto& [held, at] : watched_) {
+        if (held.lock() == stream) {
+            at = due;
+            return;
+        }
+    }
+    watched_.emplace_back(stream, due);
 }
 
 void PerUserDestinations::unwatchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream)
@@ -287,9 +294,9 @@ void PerUserDestinations::serveLoop(Destination& destination, const std::string&
                 const std::lock_guard<std::mutex> lock(mutex_);
                 serving = destination.sealingKey;
             }
-            watchStream(stream);
-            federationServeOnce(*stream, engine_, nowSeconds(), peer, *serving, userFp,
-                getCard_);
+            watchStream(stream, kServeDeadline);
+            federationServeOnce(*stream, engine_, nowSeconds(), peer, *serving, userFp, getCard_,
+                [this, &stream](const std::size_t announced) { watchStream(stream, serveDeadlineFor(announced)); });
             unwatchStream(stream);
         } catch (const std::exception& error) {
             unwatchStream(stream);

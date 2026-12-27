@@ -35,6 +35,7 @@ namespace {
 constexpr std::int64_t kNow = 1780000000;
 constexpr std::uint64_t kTinyQuotaBytes = 1024;
 constexpr std::uint64_t kAmpleQuotaBytes = 50 * 1024 * 1024;
+constexpr auto kNoDeadline = [](std::size_t) {};
 
 struct SocketStream {
     int fd;
@@ -125,7 +126,7 @@ FederationDeliverResult roundTrip(DeliveryEngine& engine, const Pending& pending
     SocketStream clientStream(fds[1]);
 
     std::thread serverThread([&engine, &serverStream, &sealingKey, &owner, &peer]() {
-        federationServeOnce(serverStream, engine, kNow, peer, sealingKey, owner, GetCardFn{});
+        federationServeOnce(serverStream, engine, kNow, peer, sealingKey, owner, GetCardFn{}, kNoDeadline);
     });
     const FederationDeliverResult result
         = federationSendDeliver(clientStream, sealWith(pending, payload), payload);
@@ -153,7 +154,7 @@ FederationFetchResult roundTripCard(DeliveryEngine& engine, const CardFetchQuery
 
     std::thread serverThread([&engine, &serverStream, &getCard, &owner]() {
         federationServeOnce(
-            serverStream, engine, kNow, std::string(), servingKey(), owner, getCard);
+            serverStream, engine, kNow, std::string(), servingKey(), owner, getCard, kNoDeadline);
     });
     FederationFetchResult result
         = federationSendFetch(clientStream, "card", sealedCardQuery(query, cardKey));
@@ -558,7 +559,7 @@ try {
         SocketStream serverStream(fds[0]);
         SocketStream clientStream(fds[1]);
         std::thread serverThread([&engine, &serverStream, &alice]() {
-            federationServeOnce(serverStream, engine, kNow, std::string(), servingKey(), alice, GetCardFn{});
+            federationServeOnce(serverStream, engine, kNow, std::string(), servingKey(), alice, GetCardFn{}, kNoDeadline);
         });
         const FederationDeliverResult refused = federationSendDeliver(clientStream, sealWith(swapped, payload), other);
         serverThread.join();
@@ -575,7 +576,7 @@ try {
         SocketStream clientStream(fds[1]);
         std::thread serverThread([&engine, &serverStream, &alice]() {
             federationServeOnce(
-                serverStream, engine, kNow, std::string(), servingKey(), alice, GetCardFn{});
+                serverStream, engine, kNow, std::string(), servingKey(), alice, GetCardFn{}, kNoDeadline);
         });
         const std::string truncated = "{\"op\":\"deli";
         CHECK(::write(fds[1], truncated.data(), truncated.size())

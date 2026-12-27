@@ -60,9 +60,6 @@ public:
 
     std::vector<std::string> served() const;
 
-    // i2pd ends a lease before this, so an exchange that has not finished is not going to.
-    static constexpr int kServeDeadlineSeconds = 45;
-
     struct DirectTarget {
         std::string owner;
         std::shared_ptr<Key> sealing;
@@ -77,9 +74,9 @@ public:
         if (!target.has_value()) {
             return false;
         }
-        pipe.closeAfter(std::chrono::seconds(kServeDeadlineSeconds));
+        pipe.closeAfter(kServeDeadline);
         federationServeOnce(pipe, engine_, nowSeconds(), from, *target->sealing, target->owner,
-            getCard_);
+            getCard_, [&pipe](const std::size_t announced) { pipe.closeAfter(serveDeadlineFor(announced)); });
         return true;
     }
 
@@ -119,7 +116,7 @@ private:
     void stampAlive(std::int64_t now) const;
     void serveLoop(Destination& destination, const std::string& userFp);
     void startWatchdog();
-    void watchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream);
+    void watchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream, std::chrono::seconds deadline);
     void unwatchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream);
     void startSweeper();
     std::chrono::seconds nextSweepInLocked(std::int64_t now) const;

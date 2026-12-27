@@ -10,6 +10,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +23,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace bazarish;
 using namespace bazarish::server;
@@ -32,6 +35,36 @@ constexpr int kLongTermDays = 2;
 constexpr int kOutlivesLongStopDays = 10;
 constexpr std::int64_t kLongStopDays = 7;
 constexpr char kClosing[] = "i2p: closing destination";
+
+class AnnouncingPipe {
+public:
+    explicit AnnouncingPipe(const std::size_t announced)
+        : header_(nlohmann::json({{"op", "deliver"}, {"sealed", ""}, {"len", announced}}).dump() + "\n")
+    {
+    }
+
+    std::size_t readSome(const ByteBuffer buffer)
+    {
+        if (headerRead_) {
+            payloadAskedAfter_ = deadlines_.size();
+            return 0;
+        }
+        headerRead_ = true;
+        std::copy(header_.begin(), header_.end(), buffer.begin());
+        return header_.size();
+    }
+    void writeAll(ByteView) {}
+    void closeAfter(const std::chrono::seconds wait) { deadlines_.push_back(wait); }
+
+    const std::vector<std::chrono::seconds>& deadlines() const { return deadlines_; }
+    std::size_t payloadAskedAfter() const { return payloadAskedAfter_; }
+
+private:
+    const std::string header_;
+    bool headerRead_ = false;
+    std::size_t payloadAskedAfter_ = 0;
+    std::vector<std::chrono::seconds> deadlines_;
+};
 
 std::string readFile(const std::filesystem::path& path)
 {
@@ -129,6 +162,16 @@ try {
         CHECK(dests.assignmentFor(alice, shortExpiry - 1).state == "building");
         CHECK(dests.assignmentFor(alice, shortExpiry + 1).state == "expired");
         CHECK(dests.assignmentFor("nobody", shortExpiry - 1).state == "none");
+
+        for (const std::size_t announced : {kMaxMessagePayloadBytes, 2 * kMaxMessagePayloadBytes}) {
+            AnnouncingPipe pipe(announced);
+            CHECK(dests.serveDirect(addressA, "sender", pipe));
+            CHECK((pipe.deadlines()
+                == std::vector<std::chrono::seconds>{kServeDeadline,
+                    kServeDeadline
+                        + std::chrono::seconds(kMaxMessagePayloadBytes / kSlowestDeliveryBytesPerSecond)}));
+            CHECK(pipe.payloadAskedAfter() == pipe.deadlines().size());
+        }
 
         CHECK(dests.provision(alice, transientB, longExpiry, sealingA.privatePem())
                   .dest

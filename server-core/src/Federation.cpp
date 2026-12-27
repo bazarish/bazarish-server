@@ -15,7 +15,7 @@
 
 namespace bazarish::server {
 
-void federationServeFrame(const std::string& headerLine,
+void federationServeFrame(const std::string& headerLine, const ExpectFn& expect,
     const std::function<Bytes(std::size_t)>& readPayload,
     const std::function<void(const std::string&)>& writeReply, DeliveryEngine& engine,
     const std::int64_t now, const Key& sealingKey, const std::string& owner,
@@ -27,6 +27,7 @@ void federationServeFrame(const std::string& headerLine,
     if (op == "deliver") {
         const Bytes sealed = fromBase64(header.at("sealed").get<std::string>());
         const std::size_t length = header.at("len").get<std::size_t>();
+        expect(length);
         const Bytes payload = readPayload(length);
 
         const DeliveryEngine::Outcome outcome

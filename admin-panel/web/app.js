@@ -1421,7 +1421,7 @@
         var gatewaysAt = endpointRow(wiring, N_("Gateway socket"), data.gatewayListen,
             N_("Gateways connect here without I2P. Not public."), true);
         var node = fieldRow(wiring, N_("Server service"), data.serverService, {
-            placeholder: "http://127.0.0.1:8421", restart: true
+            placeholder: "https://127.0.0.1:8421", restart: true
         });
         readOnlyRow(wiring, N_("Fingerprint"), data.fingerprint);
         readOnlyRow(wiring, N_("State"), data.stateDirectory);

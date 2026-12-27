@@ -186,6 +186,7 @@ int main(const int argc, const char** argv)
                 }
             });
         perUserDests->reloadPersisted(nowSeconds());
+        perUserDests->startSweeper();
     }
 
     const bazarish::Bytes card = bazarish::ServerCard::issue(*identity,

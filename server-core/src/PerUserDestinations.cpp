@@ -436,7 +436,6 @@ void PerUserDestinations::reloadPersisted(const std::int64_t now)
 {
     const bool dormant = offLongerThanAllowed(now);
     stampAlive(now);
-    startSweeper();
     reloadLocked(now, dormant);
     announceServed();
 }

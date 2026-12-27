@@ -52,6 +52,7 @@ public:
     void forget(const std::string& userFp);
 
     void reloadPersisted(std::int64_t now);
+    void startSweeper();
     void primaryArrived(const std::string& userFp, std::int64_t now);
     std::size_t dormantCount() const;
 
@@ -118,7 +119,6 @@ private:
     void startWatchdog();
     void watchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream, std::chrono::seconds deadline);
     void unwatchStream(const std::shared_ptr<bazarish::i2p::Stream>& stream);
-    void startSweeper();
     std::chrono::seconds nextSweepInLocked(std::int64_t now) const;
     std::filesystem::path pathFor(const std::string& userFp) const;
     std::filesystem::path destsDir() const;

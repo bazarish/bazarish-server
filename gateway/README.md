@@ -24,7 +24,7 @@ cmake --build build-gateway -j4
 ctest --test-dir build-gateway
 ```
 
-On Debian 13 the gateway is also a package of its own, `bazarish-gateway`. Its
+The gateway is also a package of its own, `bazarish-gateway`, as deb, rpm and apk. Its
 first install writes `/etc/bazarish/gateway.json` with a fresh path and starts
 the daemon; `bazarish-setup gateway-link https://<the front's name>` then sets the
 public address and prints the link (the repository's README, Installing).
@@ -73,10 +73,10 @@ fingerprint.
 
 The daemon speaks HTTP on its own socket. TLS, the public address and the cover
 site belong to the front it listens behind, and that front can be anything - a
-site, a holding page, a `proxy_pass` to somebody else's. TLS is cover only: the
-client does not check the certificate, the channel inside the socket is what
+site, a holding page, a `proxy_pass` to somebody else's. TLS is cover only: the channel inside the socket is what
 proves the gateway, so a self-signed certificate or plain `http` on an address
-serves as well. The certificate's key is ECDSA or RSA: the client's handshake is
+serves as well. A client whose link carries a `pin` refuses any other
+certificate; without a `pin` it takes any. The certificate's key is ECDSA or RSA: the client's handshake is
 Chrome's, which offers no Ed25519. The front speaks HTTP/1.1 on this host, with
 HTTP/2 off (in nginx no `http2 on` and no `listen ... http2` on its address): a
 client offers `h2` on decoy connections, as Chrome does, and refuses a front that

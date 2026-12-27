@@ -97,6 +97,9 @@ installed server, in a throwaway Debian container.
 | `join <token>` | links the services here with the one the token names |
 | `listen <service> <address>` | moves the sockets other hosts dial onto an address of this host |
 | `gateway-link [<public address> [<certificate>]]` | the link clients take for this gateway; with the front's PEM certificate named, clients refuse any other (`gateway/README.md`) |
+| `invite` | the invite this host waits for: the panel's, or the gateway's where there is no panel |
+| `panel-invite`, `gateway-invite` | a one-time link that makes the account opening it an administrator |
+| `panel-admin-reset`, `gateway-admin-reset` | forgets the administrators and prints an invite for the next one |
 
 `<service>` is `server-core`, `server-service`, `facade`, `admin-panel` or `gateway`.
 A command that changes a service restarts it when it is enabled, under systemd or OpenRC.
@@ -115,27 +118,29 @@ of the setup reach them:
 | facade | `opsListen`, `directListen` |
 | gateway | `opsListen` |
 
-### Everything on one host
-
-```
-curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-server-core \
-    bazarish-server-service bazarish-facade bazarish-admin-panel bazarish-gateway
-```
+### The repository
 
 `setup.sh` adds the signed Bazarish repository to apt, dnf, zypper or apk, whichever the
 system has, and installs the packages named; later upgrades come with the system's own.
-On RHEL and its rebuilds it also adds EPEL, where certbot is.
+On RHEL and its rebuilds it also adds EPEL, where certbot is. Fetch it and check its
+signature as https://bazarish.org/server.html shows, and run it as below.
 
-The install links every service with every other and prints the two steps left: sign
-in to the panel through an SSH tunnel, and give the gateway its public address with
-`bazarish-setup gateway-link https://<the front's name>` once a TLS front is before it
-(`gateway/README.md`).
+### Everything on one host
+
+```
+curl -fsSL https://bazarish.org/install-full-server.sh | sudo bash
+```
+
+The script checks the signature of `setup.sh` against the release key it names and
+installs every package. The install links every service with every other and prints an
+invite, a one-time link and its QR code: the account that opens it in the Bazarish app
+within 10 minutes administers the server, the gateway's public address included.
+`bazarish-setup invite` prints another while there is no administrator.
 
 ### The server: core, service and panel
 
 ```
-curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-server-core \
-    bazarish-server-service bazarish-admin-panel
+sudo sh setup.sh bazarish-server-core bazarish-server-service bazarish-admin-panel
 ```
 
 With the server service on another host, install `bazarish-server-core` and
@@ -158,7 +163,7 @@ takes the server service's token first.
 ### A facade on its own host
 
 ```
-facade host:   curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-facade
+facade host:   sudo sh setup.sh bazarish-facade
 server host:   bazarish-setup listen server-core <server address>
                bazarish-setup listen server-service <server address>
                bazarish-setup token server-core
@@ -178,11 +183,13 @@ and the address reaches the descriptor users paste.
 ### A gateway
 
 ```
-curl -fsSL https://bazarish.org/setup.sh | sudo sh -s bazarish-gateway
-bazarish-setup gateway-link https://<the front's name>
+curl -fsSL https://bazarish.org/install-gateway.sh | sudo bash
 ```
 
-The gateway runs on its own: the link is all its users need. To run it from a panel,
+The gateway runs on its own and prints an invite: the account that opens it in the app
+administers the gateway and sets its public address there. Behind a front of your own,
+`bazarish-setup gateway-link https://<the front's name>` sets the address instead and
+prints the link its users take (`gateway/README.md`). To run it from a panel,
 install `bazarish-admin-panel` beside it, or join a panel on another host:
 
 ```

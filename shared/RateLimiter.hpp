@@ -21,6 +21,8 @@ private:
         std::size_t count = 0;
     };
 
+    bool over(const Window& window, std::int64_t now) const;
+
     const std::size_t maxPerWindow_;
     const std::int64_t windowSeconds_;
     std::mutex mutex_;

@@ -34,6 +34,12 @@ try {
     CHECK(limiter.allow(alice, 1060));
     CHECK(!limiter.allow(alice, 1060));
 
+    constexpr std::int64_t kClockAhead = 3 * 3600;
+    CHECK(limiter.allow(alice, 1060 + kClockAhead));
+    CHECK(limiter.allow(alice, 1060 + kClockAhead));
+    CHECK(limiter.allow(alice, 1060 + kClockAhead));
+    CHECK(limiter.allow(alice, 1061));
+
     RateLimiter closed(0, 60);
     CHECK(!closed.allow(alice, 0));
 

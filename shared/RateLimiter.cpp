@@ -11,12 +11,18 @@ RateLimiter::RateLimiter(const std::size_t maxPerWindow, const std::int64_t wind
 {
 }
 
+// The wall clock may be set back: a window that starts in the future is no window.
+bool RateLimiter::over(const Window& window, const std::int64_t now) const
+{
+    return now < window.start || now - window.start >= windowSeconds_;
+}
+
 bool RateLimiter::allow(const std::string& caller, const std::int64_t now)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (windows_.size() > kSweepAbove) {
         for (auto at = windows_.begin(); at != windows_.end();) {
-            if (now - at->second.start >= windowSeconds_) {
+            if (over(at->second, now)) {
                 at = windows_.erase(at);
             } else {
                 ++at;
@@ -24,7 +30,7 @@ bool RateLimiter::allow(const std::string& caller, const std::int64_t now)
         }
     }
     Window& window = windows_[caller];
-    if (now - window.start >= windowSeconds_) {
+    if (over(window, now)) {
         window.start = now;
         window.count = 0;
     }

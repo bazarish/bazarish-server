@@ -1,13 +1,15 @@
 // Bazarish project (c) 2026
 #pragma once
 
+#include <RateLimiter.hpp>
+
 #include <bazarish/Bytes.hpp>
+#include <bazarish/Limits.hpp>
 
 #include <cstdint>
 
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -116,12 +118,6 @@ public:
     std::uint64_t userQuota(const std::string& user, std::uint64_t fallback);
 
 private:
-    struct Window {
-        std::int64_t start = 0;
-        std::size_t count = 0;
-    };
-    std::map<std::string, Window> contactWindows_;
-
     std::filesystem::path userDir(const std::string& user) const;
     std::uint64_t usageLocked(const std::string& user) const;
     std::uint64_t chargedLocked(const std::string& user) const;
@@ -135,7 +131,10 @@ private:
         std::optional<std::size_t> heldLimit, const std::string& addressedTo,
         const std::string& ackedBy);
 
+    static constexpr std::int64_t kContactWindowSeconds = 60;
+
     std::filesystem::path root_;
+    RateLimiter contactRequests_{kContactRequestsPerMinute, kContactWindowSeconds};
     std::mutex mutex_;
     std::function<void(const std::string& user)> changed_;
     std::function<void(const std::string& user)> devicesChanged_;

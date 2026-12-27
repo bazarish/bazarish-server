@@ -26,7 +26,6 @@ namespace fs = std::filesystem;
 
 constexpr std::size_t kIdMaxLength = 64;
 
-constexpr std::int64_t kContactWindowSeconds = 60;
 // How stale a device's last ask may get before it is written down again.
 constexpr std::int64_t kAskedStepSeconds = 3600;
 
@@ -550,17 +549,7 @@ void DiskStorage::noteSeen(const std::string& user, const std::string& deliveryI
 bool DiskStorage::allowContactRequest(const std::string& user, const std::int64_t now)
 {
     requireFingerprint(user);
-    const std::lock_guard<std::mutex> lock(mutex_);
-    Window& window = contactWindows_[user];
-    if (now - window.start >= kContactWindowSeconds) {
-        window.start = now;
-        window.count = 0;
-    }
-    if (window.count >= kContactRequestsPerMinute) {
-        return false;
-    }
-    ++window.count;
-    return true;
+    return contactRequests_.allow(user, now);
 }
 
 std::size_t DiskStorage::countHeld(const std::string& user, const std::string& deliveryClass)
@@ -723,13 +712,6 @@ void DiskStorage::purgeExpired(const std::int64_t receivedBefore, const std::int
                 std::error_code ignored;
                 fs::remove(marker, ignored);
             }
-        }
-    }
-    {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        for (auto entry = contactWindows_.begin(); entry != contactWindows_.end();) {
-            entry = entry->second.start < receivedBefore ? contactWindows_.erase(entry)
-                                                         : std::next(entry);
         }
     }
 }

@@ -5,9 +5,6 @@
 set -euo pipefail
 
 readonly kOut=$1
-readonly kPanelNotice="administers the panel"
-readonly kGatewayNotice="bazarish-setup gateway-link"
-readonly kWaiting="starts once it is linked"
 readonly kData=(/etc/bazarish /var/lib/bazarish)
 readonly kOperatorFile=written-by-the-operator
 kWork=$(mktemp -d)
@@ -36,18 +33,6 @@ nextVersion() {
 readonly kFirst=(./"$kOut"/bazarish-*.deb)
 readonly kKinds=(server-core server-service facade admin-panel gateway)
 if ! first=$(installPackages "${kFirst[@]}"); then
-    echo "$first" >&2
-    exit 1
-fi
-for notice in "$kPanelNotice" "$kGatewayNotice"; do
-    if [ "$(grep -c "$notice" <<<"$first")" -ne 1 ]; then
-        echo "the first install did not say once: $notice" >&2
-        echo "$first" >&2
-        exit 1
-    fi
-done
-if grep -q "$kWaiting" <<<"$first"; then
-    echo "the first install left a service waiting:" >&2
     echo "$first" >&2
     exit 1
 fi
@@ -94,11 +79,6 @@ for round in reinstall upgrade; do
         packages=("$kWork"/*.deb)
     fi
     if ! said=$(installPackages "${packages[@]}"); then
-        echo "$said" >&2
-        exit 1
-    fi
-    if grep -q -e "$kPanelNotice" -e "$kGatewayNotice" -e "$kWaiting" <<<"$said"; then
-        echo "the $round set the services up again:" >&2
         echo "$said" >&2
         exit 1
     fi

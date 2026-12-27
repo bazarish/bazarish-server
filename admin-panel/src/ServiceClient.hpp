@@ -5,6 +5,7 @@
 
 #include <OpsClient.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -49,9 +50,13 @@ struct JsonResult {
     std::string error;
 };
 
+inline constexpr std::chrono::seconds kQuickAnswer{3};
+inline constexpr std::chrono::seconds kSlowAnswer
+    = server::kServiceToCore.connect + server::kServiceToCore.exchange + kQuickAnswer;
+
 JsonResult callJson(const ServiceEntry& service, const Identity& identity,
     const tls::Credential& credential, const std::string& method, const std::string& path,
-    const std::string& body = {});
+    const std::string& body = {}, std::chrono::seconds answerWithin = kQuickAnswer);
 
 std::string failureText(const JsonResult& result);
 

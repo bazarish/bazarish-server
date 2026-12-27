@@ -24,12 +24,10 @@ namespace bazarish::admin {
 namespace {
 
 constexpr int kConnectTimeoutSeconds = 2;
-constexpr int kExchangeTimeoutSeconds = 3;
 
 bazarish::http::ClientResponse call(const ServiceEntry& service, const Identity& identity,
     const bazarish::tls::Credential& credential, const std::string& method,
-    const std::string& target, const std::string& body,
-    const std::chrono::seconds exchange = std::chrono::seconds(kExchangeTimeoutSeconds))
+    const std::string& target, const std::string& body, const std::chrono::seconds exchange)
 {
     return bazarish::server::opsCall(
         bazarish::server::OpsTarget{service.url, service.pin, credential.certificate.string(),
@@ -72,7 +70,7 @@ HealthResult probeHealth(const ServiceEntry& service, const Identity& identity,
 
     const auto start = std::chrono::steady_clock::now();
     const bazarish::http::ClientResponse result
-        = call(service, identity, credential, "GET", "/healthz", std::string());
+        = call(service, identity, credential, "GET", "/healthz", std::string(), kQuickAnswer);
     const auto end = std::chrono::steady_clock::now();
     out.latencyMs
         = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
@@ -115,16 +113,16 @@ HealthResult probeHealth(const ServiceEntry& service, const Identity& identity,
 
 JsonResult callJson(const ServiceEntry& service, const Identity& identity,
     const bazarish::tls::Credential& credential, const std::string& method,
-    const std::string& path, const std::string& body)
+    const std::string& path, const std::string& body, const std::chrono::seconds answerWithin)
 {
-    return resultOf(call(service, identity, credential, method, path, body));
+    return resultOf(call(service, identity, credential, method, path, body, answerWithin));
 }
 
 JsonResult logsPage(const ServiceEntry& service, const Identity& identity,
     const bazarish::tls::Credential& credential, const std::string& pathAndQuery)
 {
     return resultOf(call(service, identity, credential, "GET", pathAndQuery, std::string(),
-        bazarish::server::kLogWait + std::chrono::seconds(kExchangeTimeoutSeconds)));
+        bazarish::server::kLogWait + kQuickAnswer));
 }
 
 server::OpsExchange logsExchange(const ServiceEntry& service, const Identity& identity,
@@ -135,7 +133,7 @@ server::OpsExchange logsExchange(const ServiceEntry& service, const Identity& id
             credential.key.string()},
         identity, "GET", pathAndQuery, std::string(),
         bazarish::server::OpsTimeouts{std::chrono::seconds(kConnectTimeoutSeconds),
-            bazarish::server::kLogWait + std::chrono::seconds(kExchangeTimeoutSeconds)});
+            bazarish::server::kLogWait + kQuickAnswer});
 }
 
 std::string failureText(const JsonResult& result)

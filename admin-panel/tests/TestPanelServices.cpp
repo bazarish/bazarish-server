@@ -1,6 +1,7 @@
 // Bazarish project (c) 2026
 #include "HttpApi.hpp"
 #include "PanelSettings.hpp"
+#include "ServiceClient.hpp"
 #include "TestUtil.hpp"
 
 #include <bazarish/Crypto.hpp>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -155,6 +157,10 @@ try {
         askedClaim = nlohmann::json::parse(request.body);
         return json(claimed);
     });
+    node->post("/v1/account/ban", [](const http::Request&) {
+        std::this_thread::sleep_for(kQuickAnswer + std::chrono::seconds(1));
+        return json({{"ok", true}});
+    });
     const int nodePort = node->start();
 
     std::string facadeAddress = kOldAddress;
@@ -275,6 +281,8 @@ try {
         CHECK(routes == nlohmann::json::array({{{"dest", "aaaa.b32.i2p"}, {"host", "127.0.0.1"},
                             {"port", 8418}, {"pin", services.pin}}}));
     }
+
+    CHECK(panel.ask("POST", "/api/ban", {{"user", admin.fingerprint()}}).status == 200);
 
     CHECK(panel.ask("GET", "/api/service-settings?kind=facade").status == 400);
     CHECK(panel.ask("GET", "/api/service-settings?service=nobody").status == 503);

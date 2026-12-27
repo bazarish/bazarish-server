@@ -367,7 +367,8 @@ void HttpApi::proxyToNode(http::Response& response, const std::string& method,
         sendError(response, 503, "the panel lists no server service it can reach");
         return;
     }
-    const JsonResult result = callJson(*node, identity_, credential_, method, path, body);
+    const JsonResult result = callJson(
+        *node, identity_, credential_, method, path, body, method == "GET" ? kQuickAnswer : kSlowAnswer);
     if (result.status == 0) {
         bazarish::log::warn("server-service unreachable: {}", result.error);
         sendError(response, 502, result.error.empty() ? "server-service unreachable" : result.error);
@@ -739,7 +740,7 @@ void HttpApi::registerApi(http::Server& server, const Admit& admit)
         if (const std::optional<ServiceEntry> core = serviceOfKind(kServerCoreKind);
             core.has_value()) {
             const JsonResult disk
-                = callJson(*core, identity_, credential_, "GET", routes::kMessagingStorage);
+                = callJson(*core, identity_, credential_, "GET", routes::kMessagingStorage, {}, kSlowAnswer);
             if (disk.ok) {
                 merged["diskUsedBytes"] = bazarish::parseJson(disk.body).at("usedBytes");
                 merged["diskError"] = "";

@@ -21,6 +21,8 @@ struct OpsTimeouts {
     std::chrono::seconds exchange;
 };
 
+inline constexpr OpsTimeouts kServiceToCore{std::chrono::seconds(5), std::chrono::seconds(30)};
+
 struct OpsExchange {
     std::string host;
     int port = 0;

@@ -13,7 +13,6 @@
 #include <bazarish/HttpClient.hpp>
 #include <nlohmann/json.hpp>
 
-#include <chrono>
 #include <map>
 #include <ctime>
 #include <exception>
@@ -23,8 +22,6 @@ namespace bazarish::service {
 
 namespace {
 
-constexpr int kConnectTimeoutSeconds = 5;
-constexpr int kReadTimeoutSeconds = 30;
 constexpr int kFirstServerErrorStatus = 500;
 
 }  // namespace
@@ -88,9 +85,7 @@ bazarish::http::ClientResponse OperatorPush::call(const std::string& method,
 {
     const bazarish::http::ClientResponse response = server::opsCall(
         server::OpsTarget{backend_.url, backend_.pin, backend_.certificate, backend_.key}, signer_,
-        method, pathAndQuery, body,
-        server::OpsTimeouts{std::chrono::seconds(kConnectTimeoutSeconds),
-            std::chrono::seconds(kReadTimeoutSeconds)});
+        method, pathAndQuery, body, server::kServiceToCore);
     if (response.status > 0 && answered_) {
         answered_();
     }

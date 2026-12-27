@@ -85,6 +85,9 @@ they were and restarts only the units that are enabled; a unit the operator disa
 stays disabled. `packaging/static/upgrade-test.sh` checks this byte by byte over an
 installed server, in a throwaway Debian container.
 
+Removing a package leaves the nginx site of its front, `bazarish-gateway.conf` or
+`bazarish-portal.conf` in `/etc/nginx/conf.d` (`/etc/nginx/http.d` on Alpine), where it is.
+
 ### bazarish-setup
 
 | Command | What it does |

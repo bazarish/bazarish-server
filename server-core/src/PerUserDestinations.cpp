@@ -3,6 +3,8 @@
 
 #include "Federation.hpp"
 
+#include <UnfinishedWrites.hpp>
+
 #include <bazarish/Address.hpp>
 #include <bazarish/Clock.hpp>
 #include <bazarish/Crypto.hpp>
@@ -459,6 +461,7 @@ void PerUserDestinations::stampAlive(const std::int64_t now) const
 void PerUserDestinations::reloadLocked(const std::int64_t now, const bool dormant)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
+    dropUnfinishedWrites(destsDir());
     std::error_code ec;
     if (!std::filesystem::exists(destsDir(), ec)) {
         return;

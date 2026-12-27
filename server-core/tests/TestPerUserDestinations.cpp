@@ -164,6 +164,7 @@ try {
         writer.provision(alice, transientB, longExpiry, sealingA.privatePem());
         writer.provision(bob, transientA, shortExpiry, sealingB.privatePem());
     }
+    std::filesystem::copy_file(aliceFile, aliceFile.string() + ".00ff.tmp");
     {
         PerUserDestinations reloaded(std::nullopt, engine, root, bazarish::i2p::Privacy::eMinimal, {}, {});
         reloaded.reloadPersisted(shortExpiry - bazarish::i2p::kDelegationLapseLeadSeconds);

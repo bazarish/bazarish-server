@@ -1,6 +1,8 @@
 // Bazarish project (c) 2026
 #include "DiskStorage.hpp"
 
+#include <UnfinishedWrites.hpp>
+
 #include <bazarish/Address.hpp>
 #include <bazarish/Clock.hpp>
 #include <bazarish/ConfigFile.hpp>
@@ -137,6 +139,7 @@ DiskStorage::DiskStorage(const fs::path& root)
     : root_(root)
 {
     fs::create_directories(root_ / "users");
+    dropUnfinishedWrites(root_ / "users");
 }
 
 void DiskStorage::watch(std::function<void(const std::string& user)> changed)

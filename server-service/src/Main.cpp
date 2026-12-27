@@ -6,6 +6,7 @@
 #include <OpsSettings.hpp>
 #include <Restart.hpp>
 #include <StateIdentity.hpp>
+#include <UnfinishedWrites.hpp>
 
 #include "AccountRemoval.hpp"
 #include "GrantStore.hpp"
@@ -205,6 +206,7 @@ int main(const int argc, const char** argv)
     const bazarish::tls::Credential credential = bazarish::tls::selfSigned(stateDir);
     std::printf("server-service operator fingerprint: %s\n", nodeIdentity.fingerprint().c_str());
     std::printf("server-service socket pin: %s\n", credential.pin.c_str());
+    bazarish::server::dropUnfinishedWrites(stateDir / "store");
     bazarish::service::SubscriptionStore store(stateDir / "store");
     bazarish::service::GrantStore grants(stateDir / "store");
     const std::string messagingUrl = "https://" + nodeConfig.messaging.host + ":"

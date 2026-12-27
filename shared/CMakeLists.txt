@@ -20,6 +20,7 @@ add_library(bazarish_server_shared STATIC
     StateIdentity.cpp
     TlsPipe.cpp
     TunnelFace.cpp
+    UnfinishedWrites.cpp
     WebFace.cpp
 )
 target_include_directories(bazarish_server_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

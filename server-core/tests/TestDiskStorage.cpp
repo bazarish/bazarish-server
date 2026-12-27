@@ -155,6 +155,24 @@ try {
     }
 
     {
+        const testutil::ScratchDir killedScratch("storage-killed-test");
+        const std::string owner = makeUser(0x08);
+        const std::filesystem::path user = killedScratch.path() / "users" / owner;
+        {
+            DiskStorage before(killedScratch.path());
+            before.registerClient(owner, "phone", "install1", kCert, kSealing, nowSeconds());
+        }
+        std::ofstream(user / "clients" / "tablet.00ff.tmp") << "install1";
+        std::ofstream(user / "devices" / "phone.json.00ff.tmp") << "";
+        DiskStorage after(killedScratch.path());
+        CHECK(after.listClients(owner) == std::vector<std::string>{"phone"});
+        CHECK(after.deviceList(owner).devices.size() == 1);
+        CHECK(after.putBlob(owner, "read", Bytes{1}, "content", kQuota, kNow) == DiskStorage::PutResult::eStored);
+        after.ackBlob(owner, "read", "phone");
+        CHECK(!after.hasBlob(owner, "read"));
+    }
+
+    {
         const testutil::ScratchDir fullScratch("storage-full-test");
         DiskStorage full(fullScratch.path());
         const std::string owner = makeUser(0x07);

@@ -504,6 +504,7 @@
         var total = 0;
         var loading = false;
         var exhausted = false;
+        var listing = 0;
 
         var toolbar = element("div", "toolbar");
         var search = element("input", "field search");
@@ -544,6 +545,8 @@
         }
 
         function reload() {
+            listing += 1;
+            loading = false;
             offset = 0;
             exhausted = false;
             openRow = null;
@@ -613,11 +616,15 @@
                 return;
             }
             loading = true;
+            var asked = listing;
             more.textContent = t("Loading...");
             var query = "/api/users?q=" + encodeURIComponent(search.value.trim())
                 + "&state=" + encodeURIComponent(state)
                 + "&limit=" + kPageSize + "&offset=" + offset;
             api("GET", query).then(function (data) {
+                if (asked !== listing) {
+                    return;
+                }
                 loading = false;
                 total = data.total;
                 data.users.forEach(addRow);
@@ -634,6 +641,9 @@
                     loadPage();
                 }
             }).catch(function (error) {
+                if (asked !== listing) {
+                    return;
+                }
                 loading = false;
                 exhausted = true;
                 more.textContent = "";

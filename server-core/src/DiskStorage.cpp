@@ -319,7 +319,13 @@ void DiskStorage::noteAsked(const std::string& user, const std::string& clientId
         return;
     }
     held[kAskedAtField] = now;
-    writeFileAtomic(entry, held.dump());
+    // A full disk is no reason to keep the mail back: taking it is what frees the space.
+    try {
+        writeFileAtomic(entry, held.dump());
+    } catch (const std::exception& error) {
+        bazarish::log::warn("the visit of a device of {} was not written down: {}",
+            bazarish::log::redact(user), error.what());
+    }
 }
 
 std::vector<std::string> DiskStorage::listClients(const std::string& user)

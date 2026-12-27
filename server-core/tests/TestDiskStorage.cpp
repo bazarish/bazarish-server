@@ -154,6 +154,21 @@ try {
         CHECK(devices.isClientRegistered(owner, "drawer"));
     }
 
+    {
+        const testutil::ScratchDir fullScratch("storage-full-test");
+        DiskStorage full(fullScratch.path());
+        const std::string owner = makeUser(0x07);
+        full.registerClient(owner, "phone", "install1", kCert, kSealing, kNow);
+        const std::filesystem::path devices = fullScratch.path() / "users" / owner / "devices";
+        std::filesystem::permissions(devices, std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::remove);
+        full.noteAsked(owner, "phone", kNow + kSecondsPerDay);
+        std::filesystem::permissions(devices, std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::add);
+        full.purgeExpired(kNow, kNow + 1);
+        CHECK(!full.isClientRegistered(owner, "phone"));
+    }
+
     const Bytes secret = randomBytes(kDeliverySecretSize);
     const Bytes passBob = deliveryPass(secret, std::string(52, 'b'));
     const Bytes passCarol = deliveryPass(secret, std::string(52, 'c'));

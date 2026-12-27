@@ -6,6 +6,7 @@
 readonly kPackFormats=(deb rpm apk)
 readonly kHooks=$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" && pwd)
 readonly kOpenRcTemplate=$(cd "$(dirname "${BASH_SOURCE[0]}")/../openrc" && pwd)/service.in
+readonly kLogRotation=$(cd "$(dirname "${BASH_SOURCE[0]}")/../openrc" && pwd)/logrotate.in
 
 # Sets kVersion from the nearest vX.Y.Z tag, 0.0.0 without one, and kRelease from the commits
 # since it: every format reads version-release the same way.
@@ -60,12 +61,15 @@ openRcScript() {
 
 # nfpmPack <name> <stage> <hooks dir> <out dir> <summary> <description> <dependency>...
 # The stage holds the payload under payload/, the init files under systemd/ and openrc/ and
-# Alpine's daily jobs under daily/; a dependency is a package name, name@ for this very build of
-# it, or format:name for that format alone.
+# Alpine's daily jobs under daily/; an OpenRC script brings the rotation of its log. A dependency
+# is a package name, name@ for this very build of it, or format:name for that format alone.
 nfpmPack() {
     local -r name=$1 stage=$2 hooks=$3 out=$4 summary=$5 description=$6
     shift 6
-    local -r dependencies=("$@")
+    local dependencies=("$@")
+    if [ -d "$stage/openrc" ]; then
+        dependencies+=(apk:logrotate)
+    fi
     local -r config=$stage/nfpm.yaml
     {
         echo "name: $name"
@@ -115,6 +119,17 @@ nfpmPack() {
             echo "    packager: apk"
             echo "    file_info:"
             echo "      mode: 0755"
+        done
+        for script in "$stage"/openrc/*; do
+            if [ ! -e "$script" ]; then
+                continue
+            fi
+            local rotation=$stage/$(basename "$script").logrotate
+            sed "s|@UNIT@|$(basename "$script")|" "$kLogRotation" > "$rotation"
+            echo "  - src: $rotation"
+            echo "    dst: /etc/logrotate.d/$(basename "$script")"
+            echo "    type: config|noreplace"
+            echo "    packager: apk"
         done
         echo "overrides:"
         for format in "${kPackFormats[@]}"; do

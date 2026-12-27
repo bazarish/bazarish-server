@@ -1,0 +1,7 @@
+/var/log/bazarish/@UNIT@.log {
+    size 10M
+    rotate 5
+    compress
+    copytruncate
+    missingok
+}

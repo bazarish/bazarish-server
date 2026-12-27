@@ -167,9 +167,8 @@ try {
             AnnouncingPipe pipe(announced);
             CHECK(dests.serveDirect(addressA, "sender", pipe));
             CHECK((pipe.deadlines()
-                == std::vector<std::chrono::seconds>{kServeDeadline,
-                    kServeDeadline
-                        + std::chrono::seconds(kMaxMessagePayloadBytes / kSlowestDeliveryBytesPerSecond)}));
+                == std::vector<std::chrono::seconds>{
+                    kServeDeadline, kServeDeadline + deliveryCarryTime(kMaxMessagePayloadBytes)}));
             CHECK(pipe.payloadAskedAfter() == pipe.deadlines().size());
         }
 

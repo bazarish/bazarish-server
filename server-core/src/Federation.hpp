@@ -39,13 +39,10 @@ inline constexpr std::size_t kDiscardChunkBytes = 64 * 1024;
 inline constexpr std::size_t kMaxDiscardBytes = 4 * kMaxMessagePayloadBytes;
 
 inline constexpr std::chrono::seconds kServeDeadline{45};
-// The slowest a stream is still expected to carry a payload, as the sending client counts it.
-inline constexpr std::size_t kSlowestDeliveryBytesPerSecond = 8 * 1024;
 
 constexpr std::chrono::seconds serveDeadlineFor(const std::size_t announced)
 {
-    return kServeDeadline
-        + std::chrono::seconds(std::min(announced, kMaxMessagePayloadBytes) / kSlowestDeliveryBytesPerSecond);
+    return kServeDeadline + deliveryCarryTime(std::min(announced, kMaxMessagePayloadBytes));
 }
 
 template <class Stream>

@@ -396,6 +396,23 @@ try {
     }
 
     {
+        const std::string heidi = makeUser(0x6b);
+        const auto comeAndGo = [&storage, &heidi](const std::string& device) {
+            const DiskStorage::RegisterResult result
+                = storage.registerClient(heidi, device, "install", kCert, kSealing, nowSeconds());
+            storage.unregisterClient(heidi, device);
+            return result;
+        };
+        for (std::size_t i = 0; i < kMaxListedDevices; ++i) {
+            CHECK(comeAndGo("device" + std::to_string(i)) == DiskStorage::RegisterResult::eRegistered);
+        }
+        CHECK(comeAndGo("one-more") == DiskStorage::RegisterResult::eFull);
+        CHECK(comeAndGo("device0") == DiskStorage::RegisterResult::eRegistered);
+        storage.dropDevice(heidi, "device0");
+        CHECK(comeAndGo("one-more") == DiskStorage::RegisterResult::eRegistered);
+    }
+
+    {
         const std::string erin = makeUser(0x77);
         std::vector<std::thread> racers;
         for (std::size_t i = 0; i < kRacers; ++i) {

@@ -192,10 +192,12 @@ DiskStorage::RegisterResult DiskStorage::registerClient(const std::string& user,
         return readFileText(clients / clientId) == install ? RegisterResult::eRegistered
                                                           : RegisterResult::eTaken;
     }
-    if (fs::exists(entry) && readJsonFile(entry).contains(kDepartureField)) {
+    const bool listed = fs::exists(entry);
+    if (listed && readJsonFile(entry).contains(kDepartureField)) {
         return RegisterResult::eTaken;
     }
-    if (listDirectoryNames(clients).size() >= kMaxKnownDevices) {
+    if (listDirectoryNames(clients).size() >= kMaxKnownDevices
+        || (!listed && listDirectoryNames(devices).size() >= kMaxListedDevices)) {
         return RegisterResult::eFull;
     }
     createDirectoryDurably(devices);

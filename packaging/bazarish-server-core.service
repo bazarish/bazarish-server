@@ -5,6 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=notify
+# The first start waits for the reseeds, which give up by themselves within this time.
+TimeoutStartSec=600
 User=bazarish
 Group=bazarish
 ExecCondition=/usr/bin/bazarish-setup ready server-core

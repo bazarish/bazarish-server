@@ -12,6 +12,7 @@ ExecStart=/usr/libexec/bazarish-facade/bazarish-facade-http --config /etc/bazari
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
+TasksMax=infinity
 
 # The daemon keeps its state here and writes the settings it is given into its config.
 StateDirectory=bazarish

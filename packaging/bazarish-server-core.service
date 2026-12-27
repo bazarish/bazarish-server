@@ -14,6 +14,7 @@ ExecStart=/usr/libexec/bazarish-server-core/bazarish-server-core --config /etc/b
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
+TasksMax=infinity
 
 # The daemon keeps its state here and writes the settings it is given into its config.
 StateDirectory=bazarish

@@ -135,6 +135,11 @@ nearly right is an oracle, and an oracle turns a secret path into a search.
 template, in one time, for every request that is not on its path, and it does
 not rely on anything in front of it to have refused first.
 
+The gateway's own check of its public addresses opens a WebSocket on the secret path with
+`?check=<token>` in the target, 32 hex digits drawn for that one check. The socket is served
+as any other; the token only tells the gateway that its own request came back. A client
+sends no query there but a decoy's.
+
 A request target over 8 KiB and a cross-site write (a `POST` with
 `Sec-Fetch-Site: cross-site`) are refused before the path is looked at, on every
 path alike, with that same 404. Every answer, the WebSocket upgrade included,

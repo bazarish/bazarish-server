@@ -160,7 +160,8 @@ int main(const int argc, const char** argv)
             [&gateway]() { return gateway.settingsReport(); },
             [&gateway](const nlohmann::json& body) { return gateway.changeSettings(body); },
             [&gateway]() { gateway.restartNow(); },
-            [&gateway]() { return gateway.clientLinkNow(); }},
+            [&gateway]() { return gateway.addressesReport(); },
+            [&gateway](const nlohmann::json& body) { return gateway.changeAddresses(body); }},
         logRing);
     manage.start();
     manage.publish(router, settings.tunnelPrivacy);

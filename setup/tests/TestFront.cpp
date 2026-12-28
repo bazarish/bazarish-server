@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -109,7 +110,8 @@ void checkRequests(const fs::path& root)
     const auto stateOf = [](const fs::path& state, const bazarish::server::FrontFiles& files) {
         return bazarish::server::frontState(state, files);
     };
-    const auto gatewayFront = [&]() { return stateOf(gatewayState, bazarish::server::kGatewayFront); };
+    const auto gatewayFront = [&]() { return bazarish::server::gatewayFronts(gatewayState); };
+    const auto nameOf = [](const std::vector<FrontSpec>& specs) { return specs.at(0).name; };
     const auto portalFront = [&]() { return stateOf(portalState, bazarish::server::kPortalFront); };
     const fs::path gatewayRequest = gatewayState / bazarish::server::kGatewayFront.request;
 
@@ -123,11 +125,11 @@ void checkRequests(const fs::path& root)
         std::thread other(apply);
         apply();
         other.join();
-        CHECK(gatewayFront().at("error") == "");
+        CHECK(gatewayFront().error.empty());
         CHECK(portalFront().at("error") == "");
-        CHECK(gatewayFront().at("applied").at("name") == "gw.example.org");
+        CHECK(nameOf(gatewayFront().applied) == "gw.example.org");
         CHECK(portalFront().at("applied").at("name") == "portal.example.org");
-        CHECK(bazarish::setup::configJson(layout, bazarish::setup::Kind::eGateway).at("publicAddress")
+        CHECK(bazarish::setup::gatewayAddresses(layout).at(0).address
             == "https://gw.example.org:" + std::to_string(kFreePort));
     }
     {
@@ -137,22 +139,57 @@ void checkRequests(const fs::path& root)
             "test ! -e '" + next.string() + "' || mv '" + next.string() + "' '" + gatewayRequest.string() + "'\n");
         bazarish::writeFileAtomic(gatewayRequest, selfSignedRequest("first.example.org", kFreePort, "stub"));
         apply();
-        CHECK(gatewayFront().at("applied").at("name") == "first.example.org");
-        CHECK(gatewayFront().at("pending").at("name") == "next.example.org");
+        CHECK(nameOf(gatewayFront().applied) == "first.example.org");
+        CHECK(nameOf(*gatewayFront().pending) == "next.example.org");
         apply();
-        CHECK(gatewayFront().at("applied").at("name") == "next.example.org");
-        CHECK(gatewayFront().at("pending").is_null());
+        CHECK(nameOf(gatewayFront().applied) == "next.example.org");
+        CHECK(!gatewayFront().pending.has_value());
     }
     {
         const fs::path seen = root / "seen";
         const fs::path taken = gatewayState / bazarish::server::kGatewayFront.taken;
         writeProgram(programs / "nginx", "cp '" + taken.string() + "' '" + seen.string() + "'\n");
         bazarish::writeFileAtomic(taken, selfSignedRequest("cut.example.org", kFreePort, "stub"));
-        CHECK(gatewayFront().at("pending").at("name") == "cut.example.org");
+        CHECK(nameOf(*gatewayFront().pending) == "cut.example.org");
         apply();
         CHECK(fs::exists(seen));
-        CHECK(gatewayFront().at("applied").at("name") == "cut.example.org");
-        CHECK(gatewayFront().at("pending").is_null());
+        CHECK(nameOf(gatewayFront().applied) == "cut.example.org");
+        CHECK(!gatewayFront().pending.has_value());
+    }
+    {
+        writeProgram(programs / "nginx", "exit 0\n");
+        CHECK(!bazarish::setup::addGatewayAddress(layout, "https://hand.example", {}).empty());
+        const nlohmann::json lan = nlohmann::json::parse(selfSignedRequest("192.168.1.5", kFreePort, "stub"));
+        const nlohmann::json name = nlohmann::json::parse(selfSignedRequest("gw.example.org", kFreePort, "stub"));
+        const nlohmann::json overlay
+            = {{"name", "200:1234::5"}, {"port", kOtherFreePort}, {"tls", "none"}, {"cover", "notfound"}};
+        const std::string pinBefore = bazarish::setup::gatewayAddresses(layout).at(0).pin;
+        bazarish::writeFileAtomic(gatewayRequest, nlohmann::json::array({name, lan, overlay}).dump());
+        apply();
+        CHECK(gatewayFront().error.empty());
+        CHECK(gatewayFront().applied.size() == 3);
+        const std::vector<bazarish::gateway::PublicAddress> listed = bazarish::setup::gatewayAddresses(layout);
+        CHECK(listed.size() == 4);
+        CHECK(listed.at(0).pin == pinBefore && listed.at(1).pin == pinBefore);
+        CHECK(listed.at(2).address == "http://[200:1234::5]:" + std::to_string(kOtherFreePort));
+        CHECK(listed.at(2).pin.empty());
+        CHECK(listed.at(3).address == "https://hand.example");
+        const std::string site = bazarish::readFileText(gatewayPaths.site);
+        CHECK(site.find("server_name 192.168.1.5;") < site.find("server_name gw.example.org;"));
+        CHECK(site.find("map $http_upgrade") == site.rfind("map $http_upgrade"));
+
+        const nlohmann::json clash = {{"name", "10.0.0.1"}, {"port", kFreePort}, {"tls", "none"}, {"cover", "stub"}};
+        bazarish::writeFileAtomic(gatewayRequest, nlohmann::json::array({name, clash}).dump());
+        apply();
+        CHECK(has(gatewayFront().error, "TLS"));
+        CHECK(bazarish::readFileText(gatewayPaths.site) == site);
+
+        bazarish::writeFileAtomic(gatewayRequest, "[]");
+        apply();
+        CHECK(gatewayFront().applied.empty());
+        CHECK(bazarish::setup::gatewayAddresses(layout).size() == 1);
+        bazarish::writeFileAtomic(gatewayRequest, selfSignedRequest("cut.example.org", kFreePort, "stub"));
+        apply();
     }
     {
         nlohmann::json config = bazarish::setup::configJson(layout, bazarish::setup::Kind::eGateway);
@@ -161,9 +198,9 @@ void checkRequests(const fs::path& root)
             bazarish::setup::configOf(layout, bazarish::setup::Kind::eGateway), config.dump());
         bazarish::writeFileAtomic(gatewayRequest, selfSignedRequest("mute.example.org", kFreePort, "stub"));
         apply();
-        CHECK(has(gatewayFront().at("error").get<std::string>(), "listen"));
-        CHECK(gatewayFront().at("applied").at("name") == "cut.example.org");
-        CHECK(gatewayFront().at("pending").is_null());
+        CHECK(has(gatewayFront().error, "listen"));
+        CHECK(nameOf(gatewayFront().applied) == "cut.example.org");
+        CHECK(!gatewayFront().pending.has_value());
     }
 }
 
@@ -189,7 +226,7 @@ void checkTakenPort()
 int main()
 try {
     const FrontSpec stub{"gw.example.org", 443, FrontTls::eSelfSigned, FrontCover::eStub, {}};
-    const std::string stubSite = bazarish::setup::nginxSite(stub, kBasePath, kGateway, kCertificate, kPaths);
+    const std::string stubSite = bazarish::setup::nginxSite({{stub, kCertificate}}, kBasePath, kGateway, kPaths);
     CHECK(has(stubSite, "listen 443 ssl;"));
     CHECK(has(stubSite, "location = /0011aabb {"));
     CHECK(has(stubSite, "proxy_pass http://127.0.0.1:8440;"));
@@ -202,7 +239,7 @@ try {
     const FrontSpec encrypted{
         "gw.example.org", kOtherPort, FrontTls::eLetsEncrypt, FrontCover::eProxy, "https://example.com/"};
     const std::string encryptedSite
-        = bazarish::setup::nginxSite(encrypted, kBasePath, kGateway, kCertificate, kPaths);
+        = bazarish::setup::nginxSite({{encrypted, kCertificate}}, kBasePath, kGateway, kPaths);
     CHECK(has(encryptedSite, "listen 80;"));
     const bool ipv6 = fs::exists("/proc/net/if_inet6");
     CHECK(has(encryptedSite, "listen [::]:80;") == ipv6);
@@ -212,20 +249,20 @@ try {
     CHECK(has(encryptedSite, "proxy_pass https://example.com/;"));
 
     const FrontSpec hidden{"203.0.113.7", 443, FrontTls::eSelfSigned, FrontCover::eNotFound, {}};
-    const std::string hiddenSite = bazarish::setup::nginxSite(hidden, kBasePath, kGateway, kCertificate, kPaths);
+    const std::string hiddenSite = bazarish::setup::nginxSite({{hidden, kCertificate}}, kBasePath, kGateway, kPaths);
     CHECK(has(hiddenSite, "return 404;"));
     CHECK(has(hiddenSite, "listen 443 ssl;"));
     CHECK(!has(hiddenSite, "[::]"));
 
     const FrontSpec overlay{"200:1234::5", 8765, FrontTls::eNone, FrontCover::eStub, {}};
-    const std::string overlaySite = bazarish::setup::nginxSite(overlay, kBasePath, kGateway, std::nullopt, kPaths);
+    const std::string overlaySite = bazarish::setup::nginxSite({{overlay, std::nullopt}}, kBasePath, kGateway, kPaths);
     CHECK(has(overlaySite, "listen [::]:8765;"));
     CHECK(!has(overlaySite, "listen 8765;"));
     CHECK(!has(overlaySite, "ssl"));
     CHECK(has(overlaySite, "proxy_pass http://127.0.0.1:8440;"));
-    CHECK_THROWS(bazarish::setup::nginxSite(overlay, kBasePath, kGateway, kCertificate, kPaths));
-    CHECK_THROWS(bazarish::setup::nginxSite(stub, kBasePath, kGateway, std::nullopt, kPaths));
-    CHECK(has(bazarish::setup::nginxSite(stub, kBasePath, "[::1]:8440", kCertificate, kPaths),
+    CHECK_THROWS(bazarish::setup::nginxSite({{overlay, kCertificate}}, kBasePath, kGateway, kPaths));
+    CHECK_THROWS(bazarish::setup::nginxSite({{stub, std::nullopt}}, kBasePath, kGateway, kPaths));
+    CHECK(has(bazarish::setup::nginxSite({{stub, kCertificate}}, kBasePath, "[::1]:8440", kPaths),
         "proxy_pass http://[::1]:8440;"));
 
     const FrontSpec portal{"portal.example.org", 443, FrontTls::eLetsEncrypt, std::nullopt, {}};
@@ -236,11 +273,11 @@ try {
     CHECK(!has(portalSite, "cover"));
     CHECK_THROWS(bazarish::setup::portalSite(portal, "127.0.0.1:8422", std::nullopt, kPaths));
     CHECK_THROWS(bazarish::setup::portalSite(portal, "127.0.0.1:8422;\n}\nserver { root /", kCertificate, kPaths));
-    CHECK_THROWS(bazarish::setup::nginxSite(stub, "/x { return 200; } location /y", kGateway, kCertificate, kPaths));
+    CHECK_THROWS(bazarish::setup::nginxSite({{stub, kCertificate}}, "/x { return 200; } location /y", kGateway, kPaths));
     for (const char* const wrong : {"/", "/secret", "/0011AABB", "/0011aabb/", "0011aabb", "/00:11"}) {
-        CHECK_THROWS(bazarish::setup::nginxSite(stub, wrong, kGateway, kCertificate, kPaths));
+        CHECK_THROWS(bazarish::setup::nginxSite({{stub, kCertificate}}, wrong, kGateway, kPaths));
     }
-    CHECK_THROWS(bazarish::setup::nginxSite(stub, kBasePath, "127.0.0.1:8440; include /etc", kCertificate, kPaths));
+    CHECK_THROWS(bazarish::setup::nginxSite({{stub, kCertificate}}, kBasePath, "127.0.0.1:8440; include /etc", kPaths));
     CHECK_THROWS(bazarish::server::frontSpecFrom(
         nlohmann::json{{"name", std::string("203.0.113.7\0;\n}", 15)}, {"port", 443}, {"tls", "selfsigned"}},
         bazarish::server::FrontRole::eGateway));
@@ -266,11 +303,12 @@ try {
     const std::string pin = bazarish::tls::pinOfCertificate(named.certificate);
     const std::string before = bazarish::readFileText(named.certificate);
     const bazarish::setup::FrontCertificate again = bazarish::setup::frontSelfSigned(scratch.path() / "dns", hidden);
-    CHECK(bazarish::readFileText(again.certificate) != before);
+    CHECK(bazarish::readFileText(named.certificate) == before);
     CHECK(namesSubject(again.certificate, "203.0.113.7"));
     CHECK(bazarish::tls::pinOfCertificate(again.certificate) == pin);
     bazarish::writeFileAtomic(named.key, "not a key");
     CHECK_THROWS(bazarish::setup::frontSelfSigned(scratch.path() / "dns", stub));
+    CHECK(again.certificate != named.certificate);
     const bazarish::setup::FrontCertificate byIp = bazarish::setup::frontSelfSigned(scratch.path() / "ip", hidden);
     CHECK(namesSubject(byIp.certificate, "203.0.113.7"));
     CHECK(!namesSubject(byIp.certificate, "gw.example.org"));

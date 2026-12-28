@@ -58,7 +58,7 @@ Settings writtenSettings(const std::filesystem::path& configPath)
     return Settings::from(ConfigView(ConfigFile(configPath).read()));
 }
 
-nlohmann::json editable(const Settings& written, const std::string& fingerprint)
+nlohmann::json editable(const Settings& written)
 {
     nlohmann::json direct = nlohmann::json::array();
     for (const DirectRoute& route : written.direct) {
@@ -80,8 +80,6 @@ nlohmann::json editable(const Settings& written, const std::string& fingerprint)
                 ? nlohmann::json{{"host", written.server->host}, {"port", written.server->port},
                     {"pin", written.server->pin}}
                 : nlohmann::json(nullptr)},
-        {"publicAddress", written.publicAddress},
-        {"link", clientLink(written, fingerprint)},
         {"stateDirectory", written.stateDir.string()},
         {"version", kBuildVersion},
     };
@@ -182,6 +180,7 @@ Gateway::Gateway(Settings settings, i2p::Router& router, OpsControl control)
     , direct_(settings_.direct)
     , serverLink_(settings_.server)
     , startedAt_(nowSeconds())
+    , checks_(settings_.basePath, identity_.fingerprint())
 {
 }
 
@@ -270,12 +269,17 @@ http::Response Gateway::routerShown(const http::Request& request) const
     return {200, "application/json", {}, routerReport().dump()};
 }
 
-nlohmann::json Gateway::settingsReport() const
+void Gateway::requireConfig() const
 {
     if (control_.configPath.empty()) {
         throw std::runtime_error("this gateway was started without a config file to write to");
     }
-    return editable(writtenSettings(control_.configPath), identity_.fingerprint());
+}
+
+nlohmann::json Gateway::settingsReport() const
+{
+    requireConfig();
+    return editable(writtenSettings(control_.configPath));
 }
 
 http::Response Gateway::settingsShown(const http::Request& request) const
@@ -292,10 +296,8 @@ http::Response Gateway::settingsShown(const http::Request& request) const
 
 nlohmann::json Gateway::changeSettings(const nlohmann::json& body)
 {
-    if (control_.configPath.empty()) {
-        throw std::runtime_error("this gateway was started without a config file to write to");
-    }
-    std::vector<std::pair<std::vector<std::string>, nlohmann::json>> writes;
+    requireConfig();
+    std::vector<ConfigWrite> writes;
     std::optional<std::vector<DirectRoute>> direct;
     std::optional<std::optional<ServerLink>> link;
     std::optional<log::Level> logLevel;
@@ -325,14 +327,6 @@ nlohmann::json Gateway::changeSettings(const nlohmann::json& body)
                     "a pool holds between 0 and " + std::to_string(kMaxPoolDepth) + " destinations");
             }
             writes.push_back({{"pools", pool}, depth});
-        }
-        if (body.contains("publicAddress")) {
-            const std::string address
-                = publicAddressFrom(body.at("publicAddress").get<std::string>());
-            if (Settings::from(ConfigView(ConfigFile(control_.configPath).read())).publicAddress != address) {
-                writes.push_back({{"publicPin"}, ""});
-            }
-            writes.push_back({{"publicAddress"}, address});
         }
         if (body.contains("direct")) {
             direct = directRoutesFrom(body.at("direct"));
@@ -393,12 +387,104 @@ void Gateway::restartNow()
     control_.requestRestart();
 }
 
-std::string Gateway::clientLinkNow() const
+nlohmann::json Gateway::addressesReport() const
 {
-    if (control_.configPath.empty()) {
-        return clientLink(settings_, identity_.fingerprint());
+    requireConfig();
+    const Settings written = writtenSettings(control_.configPath);
+    const server::GatewayFronts fronts = server::gatewayFronts(settings_.stateDir);
+    nlohmann::json shown = nlohmann::json::array();
+    for (const PublicAddress& at : written.publicAddresses) {
+        const auto front = std::ranges::find(fronts.applied, at.address, server::frontAddress);
+        shown.push_back({{"address", at.address}, {"link", clientLink(written, at, identity_.fingerprint())},
+            {"front", front == fronts.applied.end() ? nlohmann::json(nullptr) : server::frontSpecJson(*front)},
+            {"check", checks_.report(at.address)}});
     }
-    return clientLink(Settings::from(ConfigView(ConfigFile(control_.configPath).read())), identity_.fingerprint());
+    return {{"addresses", shown}, {"pending", fronts.pending.has_value()}, {"error", fronts.error}};
+}
+
+nlohmann::json Gateway::changeAddresses(const nlohmann::json& body)
+{
+    requireConfig();
+    const std::lock_guard<std::mutex> lock(addressesMutex_);
+    try {
+        if (body.contains("add")) {
+            addAddress(body.at("add"));
+        } else if (body.contains("remove")) {
+            removeAddress(body.at("remove").get<std::string>());
+        } else if (body.contains("check")) {
+            checkAddresses();
+        } else {
+            throw std::invalid_argument("the addresses take one of \"add\", \"remove\" and \"check\"");
+        }
+    } catch (const nlohmann::json::exception& error) {
+        throw std::invalid_argument(error.what());
+    }
+    return addressesReport();
+}
+
+void Gateway::addAddress(const nlohmann::json& asked)
+{
+    std::vector<PublicAddress> listed = writtenSettings(control_.configPath).publicAddresses;
+    server::GatewayFronts fronts = server::gatewayFronts(settings_.stateDir);
+    std::vector<server::FrontSpec> specs = fronts.pending.value_or(fronts.applied);
+    if (listed.size() >= server::kMaxFronts) {
+        throw std::invalid_argument("a gateway has at most " + std::to_string(server::kMaxFronts) + " addresses");
+    }
+    if (!asked.contains("address")) {
+        specs.push_back(server::frontSpecFrom(asked, server::FrontRole::eGateway));
+        server::askGatewayFronts(settings_.stateDir, specs);
+        return;
+    }
+    const std::string address = publicAddressFrom(asked.at("address").get<std::string>());
+    if (std::ranges::find(listed, address, &PublicAddress::address) != listed.end()
+        || std::ranges::find(specs, address, server::frontAddress) != specs.end()) {
+        throw std::invalid_argument(address + " is in the list already");
+    }
+    listed.push_back({address, {}});
+    writeAddresses(listed);
+}
+
+void Gateway::removeAddress(const std::string& address)
+{
+    const server::GatewayFronts fronts = server::gatewayFronts(settings_.stateDir);
+    std::vector<server::FrontSpec> specs = fronts.pending.value_or(fronts.applied);
+    if (std::erase_if(specs, [&](const server::FrontSpec& spec) { return server::frontAddress(spec) == address; }) > 0) {
+        server::askGatewayFronts(settings_.stateDir, specs);
+        return;
+    }
+    std::vector<PublicAddress> listed = writtenSettings(control_.configPath).publicAddresses;
+    if (std::erase_if(listed, [&](const PublicAddress& at) { return at.address == address; }) == 0) {
+        throw std::invalid_argument(address + " is not in the list");
+    }
+    writeAddresses(listed);
+}
+
+void Gateway::writeAddresses(const std::vector<PublicAddress>& listed)
+{
+    ConfigFile file(control_.configPath);
+    for (const auto& [keys, value] : publicAddressWrites(file.read(), listed)) {
+        file.set(keys, value);
+    }
+}
+
+void Gateway::checkAddresses()
+{
+    checks_.start(writtenSettings(control_.configPath).publicAddresses);
+}
+
+http::Response Gateway::addressesAnswer(
+    const http::Request& request, const std::function<nlohmann::json()>& answer)
+{
+    if (const std::optional<http::Response> refused = operatorRefusal(request); refused.has_value()) {
+        return *refused;
+    }
+    try {
+        return {200, "application/json", {}, answer().dump()};
+    } catch (const std::invalid_argument& error) {
+        return opsRefusal(400, error.what());
+    } catch (const std::exception& error) {
+        return opsRefusal(503, error.what());
+    }
 }
 
 http::Response Gateway::restart(const http::Request& request)
@@ -442,7 +528,10 @@ int Gateway::start()
         }
         return std::nullopt;
     };
-    routes.opened = [this](const http::SocketPtr& raw, const http::Request&) { rawOpened(raw); };
+    routes.opened = [this](const http::SocketPtr& raw, const http::Request& request) {
+        checks_.arrived(request.query(kCheckKey));
+        rawOpened(raw);
+    };
     routes.message
         = [this](const http::SocketPtr& raw, const std::vector<unsigned char>& message) {
               rawMessage(raw, message);
@@ -498,22 +587,11 @@ void Gateway::bindOps()
         [this](const http::Request& request) { return settingsChanged(request); });
     ops_->post(routes::kOpsRestart, [this](const http::Request& request) { return restart(request); });
     ops_->get(routes::kOpsRouter, [this](const http::Request& request) { return routerShown(request); });
-    ops_->get(routes::kOpsFront, [this](const http::Request& request) {
-        if (const std::optional<http::Response> refused = operatorRefusal(request); refused.has_value()) {
-            return *refused;
-        }
-        return http::Response{200, "application/json", {}, server::frontState(settings_.stateDir, server::kGatewayFront).dump()};
+    ops_->get(routes::kOpsAddresses, [this](const http::Request& request) {
+        return addressesAnswer(request, [this]() { return addressesReport(); });
     });
-    ops_->put(routes::kOpsFront, [this](const http::Request& request) {
-        if (const std::optional<http::Response> refused = operatorRefusal(request); refused.has_value()) {
-            return *refused;
-        }
-        try {
-            return http::Response{
-                200, "application/json", {}, server::frontRequested(settings_.stateDir, server::kGatewayFront, parseJson(request.body)).dump()};
-        } catch (const std::exception& error) {
-            return opsRefusal(400, error.what());
-        }
+    ops_->put(routes::kOpsAddresses, [this](const http::Request& request) {
+        return addressesAnswer(request, [&]() { return changeAddresses(parseJson(request.body)); });
     });
     logFeed_ = std::make_unique<server::LogFeed>(*ops_, routes::kOpsLogs, control_.logRing,
         [this](const http::Request& request) { return operatorRefusal(request); });
@@ -526,6 +604,7 @@ void Gateway::stop()
 {
     const bool wasRunning = running_.exchange(false);
     stopping_.request_stop();
+    checks_.stop();
     statusBell_->ring();
     if (wasRunning && status_.joinable()) {
         status_.join();

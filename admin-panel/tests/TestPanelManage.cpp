@@ -95,11 +95,11 @@ try {
     gatewayOptions.port = 0;
     gatewayOptions.threads = 1;
     http::Server gateway(gatewayOptions);
-    gateway.get(routes::kOpsFront, [&](const http::Request&) {
+    gateway.get(routes::kOpsAddresses, [&](const http::Request&) {
         const std::lock_guard<std::mutex> lock(guard);
         return json(front);
     });
-    gateway.put(routes::kOpsFront, [&](const http::Request& request) {
+    gateway.put(routes::kOpsAddresses, [&](const http::Request& request) {
         const std::lock_guard<std::mutex> lock(guard);
         front["pending"] = parseJson(request.body);
         return json(front);
@@ -203,11 +203,11 @@ try {
     CHECK(deviceLink.find(kInviteMark) == std::string::npos);
 
     const std::string asks = R"({"name": "gw.example.org", "port": 443, "tls": "selfsigned", "cover": "stub"})";
-    CHECK(signedCall(i2p, owner, "PUT", "/api/service-front?service=edge", asks).status == kOk);
-    const http::ClientResponse shown = signedCall(i2p, owner, "GET", "/api/service-front?service=edge");
+    CHECK(signedCall(i2p, owner, "PUT", "/api/service-addresses?service=edge", asks).status == kOk);
+    const http::ClientResponse shown = signedCall(i2p, owner, "GET", "/api/service-addresses?service=edge");
     CHECK(shown.status == kOk);
     CHECK(parseJson(shown.body).at("pending").at("name") == "gw.example.org");
-    CHECK(signedCall(i2p, owner, "GET", "/api/service-front?service=nowhere").status != kOk);
+    CHECK(signedCall(i2p, owner, "GET", "/api/service-addresses?service=nowhere").status != kOk);
 
     const http::ClientResponse logs = signedCall(i2p, owner, "GET", "/api/service-logs?service=edge&after=3");
     CHECK(logs.status == kOk);

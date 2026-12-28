@@ -717,8 +717,18 @@
         { value: "letsencrypt", label: N_("Let's Encrypt"),
             hint: N_("Needs a domain pointing to the server and port 80 open") },
         { value: "none", label: N_("No TLS"),
-            hint: N_("For private networks and overlays such as Yggdrasil") }
+            hint: N_("For private networks and overlays such as Yggdrasil") },
+        { value: "own", label: N_("Own web server"),
+            hint: N_("For an address that a web server you set up yourself passes to the gateway") }
     ];
+    var kPortalTlsKinds = kTlsKinds.slice(0, 2);
+    var kAddressPollMs = 2000;
+    var kVerdicts = {
+        running: { text: N_("Checking..."), kind: "is-pending", mark: "" },
+        answers: { text: N_("Available"), kind: "is-live", mark: "\u2713 " },
+        silent: { text: N_("Does not answer"), kind: "is-banned", mark: "\u2715 " },
+        stranger: { text: N_("Another server answers"), kind: "is-banned", mark: "\u2715 " }
+    };
     var kCovers = [
         { value: "stub", label: N_("Placeholder page") },
         { value: "proxy", label: N_("Another site") },
@@ -1165,10 +1175,8 @@
     }
 
     function frontUrl(spec) {
-        var plain = spec.tls === "none";
         var host = spec.name.indexOf(":") >= 0 ? "[" + spec.name + "]" : spec.name;
-        return (plain ? "http://" : "https://") + host
-            + (spec.port === (plain ? kHttpPort : kHttpsPort) ? "" : ":" + spec.port);
+        return "https://" + host + (spec.port === kHttpsPort ? "" : ":" + spec.port);
     }
 
     function picker(choices, current) {
@@ -1182,9 +1190,8 @@
         return select;
     }
 
-    function frontSheet(path, front, portal, onAsked) {
-        var shown = front.pending || front.applied
-            || { name: "", port: kHttpsPort, tls: "selfsigned", cover: "stub" };
+    function frontSheet(given, portal, label, send) {
+        var shown = given || { name: "", port: kHttpsPort, tls: "selfsigned" };
         var sheet = element("dialog", "qr-sheet service-sheet");
         function labelled(title, control) {
             var label = element("label", "service-field");
@@ -1193,34 +1200,39 @@
             sheet.appendChild(label);
             return label;
         }
+        var kinds = portal ? kPortalTlsKinds : kTlsKinds;
+        var tls = picker(kinds, shown.tls);
+        var tlsHint = element("span", "hint");
+        labelled(N_("Certificate"), tls).appendChild(tlsHint);
         var name = element("input", "field");
         name.type = "text";
         name.value = shown.name;
-        labelled(N_("Domain or IP address"), name);
+        var nameTitle = labelled(N_("Domain or IP address"), name).firstChild;
         var port = element("input", "field");
         port.type = "number";
         port.min = String(kMinPort);
         port.max = String(kMaxPort);
         port.value = String(shown.port);
-        labelled(N_("Port"), port);
-        var kinds = portal ? kTlsKinds.filter(function (kind) { return kind.value !== "none"; }) : kTlsKinds;
-        var tls = picker(kinds, shown.tls);
-        var tlsHint = element("span", "hint");
-        labelled(N_("Certificate"), tls).appendChild(tlsHint);
-        var cover = picker(kCovers, shown.cover || "stub");
+        var portField = labelled(N_("Port"), port);
+        var cover = picker(kCovers, "stub");
         var proxyTo = element("input", "field");
         proxyTo.type = "text";
         proxyTo.placeholder = "https://example.com/";
-        proxyTo.value = shown.proxyTo || "";
+        var coverField = null;
         var proxyField = null;
         if (!portal) {
-            labelled(N_("For other visitors"), cover);
+            coverField = labelled(N_("For other visitors"), cover);
             proxyField = labelled(N_("Site to show"), proxyTo);
         }
         function follow() {
+            var own = tls.value === "own";
             tlsHint.textContent = t(kinds[tls.selectedIndex].hint);
-            if (proxyField) {
-                proxyField.hidden = cover.value !== "proxy";
+            nameTitle.textContent = own ? t("Address") : t("Domain or IP address");
+            name.placeholder = own ? "https://gateway.example" : "";
+            portField.hidden = own;
+            if (!portal) {
+                coverField.hidden = own;
+                proxyField.hidden = own || cover.value !== "proxy";
             }
         }
         tls.addEventListener("change", function () {
@@ -1233,19 +1245,25 @@
         cover.addEventListener("change", follow);
         follow();
 
-        var said = element("div");
-        var footer = element("div", "form-footer");
-        footer.appendChild(actionButton(N_("Apply"), "", function (done) {
-            var asked = { name: name.value.trim(), port: Number(port.value), tls: tls.value };
+        function asked() {
+            if (tls.value === "own") {
+                return { address: name.value.trim() };
+            }
+            var spec = { name: name.value.trim(), port: Number(port.value), tls: tls.value };
             if (!portal) {
-                asked.cover = cover.value;
+                spec.cover = cover.value;
                 if (cover.value === "proxy") {
-                    asked.proxyTo = proxyTo.value.trim();
+                    spec.proxyTo = proxyTo.value.trim();
                 }
             }
-            api("PUT", path, asked).then(function (answer) {
+            return spec;
+        }
+
+        var said = element("div");
+        var footer = element("div", "form-footer");
+        footer.appendChild(actionButton(label, "", function (done) {
+            send(asked()).then(function () {
                 sheet.close();
-                onAsked(answer);
             }).catch(function (error) {
                 said.replaceChildren(notice(error.message, "is-error"));
                 done();
@@ -1257,7 +1275,115 @@
         openSheet(sheet);
     }
 
-    function frontRows(block, target, hint, portal) {
+    function addressRow(row, change) {
+        var line = element("div", "address-row");
+        var head = element("div", "controls");
+        head.appendChild(element("span", "address-text", row.address));
+        if (row.check) {
+            var verdict = kVerdicts[row.check.state];
+            var tag = element("span", "tag " + verdict.kind, verdict.mark + t(verdict.text));
+            tag.title = row.check.error;
+            head.appendChild(tag);
+        }
+        line.appendChild(head);
+        var actions = element("div", "controls");
+        shareButtons(actions, row.link);
+        var remove = element("button", "btn btn-quiet btn-copy", t("Remove"));
+        remove.type = "button";
+        remove.addEventListener("click", function () {
+            if (window.confirm(t("Remove the address?") + "\n\n"
+                + t("%1: devices that use this address lose the gateway", row.address))) {
+                change({ remove: row.address });
+            }
+        });
+        actions.appendChild(remove);
+        line.appendChild(actions);
+        return line;
+    }
+
+    function addressRows(block, service) {
+        var path = "/api/service-addresses?" + serviceQuery({ service: service });
+        var box = element("div", "address-rows");
+        block.appendChild(box);
+        var shown = null;
+
+        function put(body) {
+            return api("PUT", path, body).then(function (answer) {
+                draw(answer);
+                return answer;
+            });
+        }
+        function failed(error) {
+            box.appendChild(notice(error.message, "is-error"));
+        }
+        function change(body) {
+            put(body).catch(failed);
+        }
+        function check() {
+            if (shown.addresses.length > 0) {
+                change({ check: true });
+            }
+        }
+        function load() {
+            if (shown !== null && !content.contains(box)) {
+                return;
+            }
+            api("GET", path).then(draw).catch(function (error) {
+                if (shown === null) {
+                    failed(error);
+                } else {
+                    window.setTimeout(load, kAddressPollMs);
+                }
+            });
+        }
+        function draw(listed) {
+            var applied = shown === null || shown.pending;
+            shown = listed;
+            var checking = listed.addresses.some(function (row) {
+                return row.check && row.check.state === "running";
+            });
+            box.replaceChildren();
+            listed.addresses.forEach(function (row) {
+                box.appendChild(addressRow(row, change));
+            });
+            box.appendChild(element("p", "hint", listed.pending ? t("Applying...")
+                : listed.addresses.length === 0
+                    ? t("Devices connect to the gateway at its address. It has none yet")
+                    : t("Checked from the server itself: a port closed from outside does not show here")));
+            if (listed.error && !listed.pending) {
+                box.appendChild(notice(listed.error, "is-error"));
+            }
+            var row = element("div", "controls");
+            var add = element("button", "chip", t("Add address"));
+            add.type = "button";
+            add.addEventListener("click", function () {
+                frontSheet(null, false, N_("Add"), function (asked) {
+                    return put({ add: asked }).then(function (answer) {
+                        if (!answer.pending) {
+                            check();
+                        }
+                    });
+                });
+            });
+            row.appendChild(add);
+            if (listed.addresses.length > 0) {
+                var again = element("button", "chip", t("Check"));
+                again.type = "button";
+                again.disabled = checking || listed.pending;
+                again.addEventListener("click", check);
+                row.appendChild(again);
+            }
+            box.appendChild(row);
+            if (applied && !listed.pending) {
+                check();
+            } else if (listed.pending || checking) {
+                window.setTimeout(load, kAddressPollMs);
+            }
+        }
+        load();
+    }
+
+    function frontRows(block, target, hint) {
         var path = "/api/service-front?" + serviceQuery(target);
         var box = element("div", "front-rows");
         block.appendChild(box);
@@ -1278,7 +1404,11 @@
             }
             var change = element("button", "chip", t("Set up"));
             change.type = "button";
-            change.addEventListener("click", function () { frontSheet(path, front, portal, draw); });
+            change.addEventListener("click", function () {
+                frontSheet(front.pending || front.applied, true, N_("Apply"), function (asked) {
+                    return api("PUT", path, asked).then(draw);
+                });
+            });
             row.appendChild(change);
             if (front.error) {
                 box.appendChild(notice(front.error, "is-error"));
@@ -1430,8 +1560,7 @@
 
     function renderPortalTab(form, data) {
         frontRows(section(form, N_("Public address")), { kind: "server-service" },
-            N_("The server sets up the web server and the certificate. The address also serves the reseed."),
-            true);
+            N_("The server sets up the web server and the certificate. The address also serves the reseed."));
 
         var consumer = data.loginConsumer || {};
         var signing = section(form, N_("Sign-in"));
@@ -1859,19 +1988,7 @@
                 route.dest + " -> " + route.host + ":" + route.port);
         });
 
-        var reach = section(form, N_("Public address"));
-        frontRows(reach, { service: name }, N_("The server sets up the web server and the certificate"), false);
-        var publicAddress = fieldRow(reach, N_("Address"), data.publicAddress, {
-            placeholder: "http(s)://address[:port]",
-            hint: N_("Base URL for clients. Schemes https and http; the address is a domain, IPv4 or IPv6 (in square brackets)")
-        });
-
-        var clients = section(form, N_("Clients"));
-        var linkRow = readOnlyRow(clients, N_("Link"), data.link,
-            N_("Give it only to your users"));
-        if (data.link) {
-            shareButtons(linkRow, data.link);
-        }
+        addressRows(section(form, N_("Addresses")), name);
 
         var facts = section(form, N_("About"));
         readOnlyRow(facts, N_("State"), data.stateDirectory);
@@ -1898,8 +2015,7 @@
                         streamPool: count(streamPool, N_("The stream pool"), 0, data.poolMax),
                         callPool: count(callPool, N_("The call pool"), 0, data.poolMax),
                         watchPool: count(watchPool, N_("The watch pool"), 0, data.poolMax),
-                        torrentPool: count(torrentPool, N_("The torrent pool"), 0, data.poolMax),
-                        publicAddress: publicAddress.value.trim()
+                        torrentPool: count(torrentPool, N_("The torrent pool"), 0, data.poolMax)
                     }
                 };
             });

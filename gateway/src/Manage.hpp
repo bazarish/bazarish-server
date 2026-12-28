@@ -38,8 +38,9 @@ struct ManageHooks {
     // Throws std::invalid_argument for a body it does not take.
     std::function<nlohmann::json(const nlohmann::json&)> changeSettings;
     std::function<void()> restart;
-    // Empty until the gateway has a public address.
-    std::function<std::string()> clientLink;
+    std::function<nlohmann::json()> addresses;
+    // Throws std::invalid_argument for a body it does not take.
+    std::function<nlohmann::json(const nlohmann::json&)> changeAddresses;
 };
 
 // The /ui routes on two faces: a loopback web page and an I2P address where every request is signed.

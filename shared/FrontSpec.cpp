@@ -66,6 +66,39 @@ void checkProxy(const std::string& url)
     }
 }
 
+struct Taken {
+    std::string name;
+    int port = 0;
+    bool plain = false;
+};
+
+// nginx tells sites on one port apart by name alone, and a port speaks TLS for all of them or for none.
+void checkTogether(const std::vector<FrontSpec>& specs)
+{
+    std::vector<Taken> taken;
+    const auto take = [&taken](const std::string& name, const int port, const bool plain) {
+        for (const Taken& held : taken) {
+            if (held.port != port) {
+                continue;
+            }
+            if (held.name == name) {
+                throw std::invalid_argument(name + " already uses port " + std::to_string(port));
+            }
+            if (held.plain != plain) {
+                throw std::invalid_argument("port " + std::to_string(port) + " serves "
+                    + (held.plain ? "plain HTTP" : "TLS") + " for " + held.name);
+            }
+        }
+        taken.push_back({name, port, plain});
+    };
+    for (const FrontSpec& spec : specs) {
+        take(spec.name, spec.port, spec.tls == FrontTls::eNone);
+        if (spec.tls == FrontTls::eLetsEncrypt) {
+            take(spec.name, kAcmeChallengePort, true);
+        }
+    }
+}
+
 std::string bracketed(const std::string& host)
 {
     if (!isIpv6Literal(host)) {
@@ -197,6 +230,37 @@ nlohmann::json frontSpecJson(const FrontSpec& spec)
                                                    : kCoverStub;
     if (*spec.cover == FrontCover::eProxy) {
         out["proxyTo"] = spec.proxyTo;
+    }
+    return out;
+}
+
+std::vector<FrontSpec> frontSpecsFrom(const nlohmann::json& body, const FrontRole role)
+{
+    if (role == FrontRole::ePortal || body.is_object()) {
+        return {frontSpecFrom(body, role)};
+    }
+    if (!body.is_array()) {
+        throw std::invalid_argument("the fronts are not a list");
+    }
+    if (body.size() > kMaxFronts) {
+        throw std::invalid_argument("a gateway has at most " + std::to_string(kMaxFronts) + " addresses");
+    }
+    std::vector<FrontSpec> specs;
+    for (const nlohmann::json& item : body) {
+        specs.push_back(frontSpecFrom(item, role));
+    }
+    checkTogether(specs);
+    return specs;
+}
+
+nlohmann::json frontSpecsJson(const std::vector<FrontSpec>& specs, const FrontRole role)
+{
+    if (role == FrontRole::ePortal) {
+        return frontSpecJson(specs.at(0));
+    }
+    nlohmann::json out = nlohmann::json::array();
+    for (const FrontSpec& spec : specs) {
+        out.push_back(frontSpecJson(spec));
     }
     return out;
 }

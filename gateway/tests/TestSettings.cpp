@@ -77,8 +77,10 @@ try {
     CHECK(whole.decoyResource.max == 8192);
     CHECK(whole.decoyResource.parts.front().sigma == 1.2);
     CHECK(whole.serverName == "caddy");
-    CHECK(whole.publicPin == std::string(64, 'd'));
-    CHECK(clientLink(whole, "f").ends_with("&pin=" + whole.publicPin));
+    CHECK(whole.publicAddresses.size() == 1);
+    CHECK(whole.publicAddresses.at(0).address == "https://gate.example");
+    CHECK(whole.publicAddresses.at(0).pin == std::string(64, 'd'));
+    CHECK(clientLink(whole, whole.publicAddresses.at(0), "f").ends_with("&pin=" + std::string(64, 'd')));
     CHECK(whole.sessionTtlSeconds == 120);
     CHECK(whole.tunnelPrivacy == i2p::Privacy::eMax);
     CHECK(whole.streamPool == 0);
@@ -140,10 +142,10 @@ try {
 
     CHECK_THROWS(Settings::from(document(R"({"state": "/tmp/s"})")));
     CHECK(Settings::from(document(R"({"basePath": "/9f", "state": "/tmp/s",
-        "publicAddress": "https://gate.example:8443"})")).publicAddress
+        "publicAddresses": [{"address": "https://gate.example:8443"}]})")).publicAddresses.at(0).address
         == "https://gate.example:8443");
     CHECK(Settings::from(document(R"({"basePath": "/9f", "state": "/tmp/s",
-        "publicAddress": "http://[2001:db8::5]:8080"})")).publicAddress
+        "publicAddresses": [{"address": "http://[2001:db8::5]:8080"}]})")).publicAddresses.at(0).address
         == "http://[2001:db8::5]:8080");
     for (const char* const wrong : {"gate.example", "https://", "https://gate.example/",
              "https://gate.example/p", "https://gate.example?x", "ftp://gate.example"}) {
@@ -151,6 +153,8 @@ try {
             std::string(R"({"basePath": "/9f", "state": "/tmp/s", "publicAddress": ")")
             + wrong + "\"}")));
     }
+    CHECK_THROWS(Settings::from(document(R"({"basePath": "/9f", "state": "/tmp/s",
+        "publicAddresses": [{"address": "https://gate.example", "pin": "short"}]})")));
     CHECK_THROWS(
         Settings::from(document(R"({"basePath": "", "state": "/tmp/s"})")));
     CHECK_THROWS(

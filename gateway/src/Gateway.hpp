@@ -3,6 +3,7 @@
 
 #include <bazarish/GatewayChannel.hpp>
 #include <bazarish/GatewayProtocol.hpp>
+#include "AddressCheck.hpp"
 #include "DestinationPool.hpp"
 #include "Sessions.hpp"
 #include "Settings.hpp"
@@ -68,8 +69,10 @@ public:
     // Throws std::invalid_argument for a body it does not take.
     nlohmann::json changeSettings(const nlohmann::json& body);
     void restartNow();
-    // Read from the file each time: the front's address is written there while the gateway runs.
-    std::string clientLinkNow() const;
+    // Read from the file each time: a front's address is written there while the gateway runs.
+    nlohmann::json addressesReport() const;
+    // One of "add", "remove" and "check". Throws std::invalid_argument for a body it does not take.
+    nlohmann::json changeAddresses(const nlohmann::json& body);
     void lapseDelegations(std::int64_t now);
 
 private:
@@ -82,6 +85,12 @@ private:
     http::Response routerShown(const http::Request& request) const;
     http::Response settingsChanged(const http::Request& request);
     http::Response restart(const http::Request& request);
+    http::Response addressesAnswer(const http::Request& request, const std::function<nlohmann::json()>& answer);
+    void addAddress(const nlohmann::json& asked);
+    void removeAddress(const std::string& address);
+    void writeAddresses(const std::vector<PublicAddress>& listed);
+    void checkAddresses();
+    void requireConfig() const;
     void bindOps();
 
     void rawOpened(const http::SocketPtr& raw);
@@ -253,6 +262,8 @@ private:
     std::list<std::shared_ptr<StreamEntry>> ended_;
     std::int64_t startedAt_ = 0;
     std::atomic<bool> running_{false};
+    std::mutex addressesMutex_;
+    AddressCheck checks_;
 };
 
 }  // namespace bazarish::gateway

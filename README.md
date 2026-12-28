@@ -101,7 +101,7 @@ Removing a package leaves the nginx site of its front, `bazarish-gateway.conf` o
 | `token <service>` | one line with what another host needs of this service |
 | `join <token>` | links the services here with the one the token names |
 | `listen <service> <address>` | moves the sockets other hosts dial onto an address of this host |
-| `gateway-link [<public address> [<certificate>]]` | the link clients take for this gateway; with the front's PEM certificate named, clients refuse any other (`gateway/README.md`) |
+| `gateway-link [<public address> [<certificate>]]` | the links clients take for this gateway, one for each public address, after adding the one named; with the front's PEM certificate named, clients of that link refuse any other (`gateway/README.md`) |
 | `invite` | the invite this host waits for: the panel's, or the gateway's where there is no panel |
 | `panel-invite`, `gateway-invite` | a one-time link that makes the account opening it an administrator |
 | `panel-admin-reset`, `gateway-admin-reset` | forgets the administrators and prints an invite for the next one |
@@ -139,7 +139,7 @@ curl -fsSL https://bazarish.org/install-full-server.sh | sudo bash
 The script checks the signature of `setup.sh` against the release key it names and
 installs every package. The install links every service with every other and prints an
 invite, a one-time link and its QR code: the account that opens it in the Bazarish app
-within 10 minutes administers the server, the gateway's public address included.
+within 10 minutes administers the server, the gateway's public addresses included.
 `bazarish-setup invite` prints another while there is no administrator.
 
 ### The server: core, service and panel
@@ -192,8 +192,8 @@ curl -fsSL https://bazarish.org/install-gateway.sh | sudo bash
 ```
 
 The gateway runs on its own and prints an invite: the account that opens it in the app
-administers the gateway and sets its public address there. Behind a front of your own,
-`bazarish-setup gateway-link https://<the front's name>` sets the address instead and
+administers the gateway and adds its public addresses there. Behind a front of your own,
+`bazarish-setup gateway-link https://<the front's name>` adds the address instead and
 prints the link its users take (`gateway/README.md`). To run it from a panel,
 install `bazarish-admin-panel` beside it, or join a panel on another host:
 

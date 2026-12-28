@@ -1124,6 +1124,30 @@ body.centred {
     margin-bottom: 0.75rem;
 }
 
+.service-field[hidden] {
+    display: none;
+}
+
+.address-row {
+    padding: 0.9rem 0;
+    border-bottom: 1px solid var(--bz-line);
+}
+
+.address-row .controls {
+    margin-top: 0;
+}
+
+.address-row .controls + .controls {
+    margin-top: 0.6rem;
+}
+
+.address-text {
+    min-width: 0;
+    color: var(--bz-ink);
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+}
+
 .service-field .field-label {
     margin: 0;
 }

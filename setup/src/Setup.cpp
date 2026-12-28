@@ -579,19 +579,29 @@ Changed listenOn(const Layout& layout, const Kind kind, const std::string& addre
     return edits.done();
 }
 
-Changed setGatewayAddress(const Layout& layout, const std::string& address, const std::string& pin)
+Changed setGatewayAddresses(const Layout& layout, const std::vector<gateway::PublicAddress>& addresses)
 {
-    if (address.empty()) {
-        throw std::invalid_argument("a gateway's public address is http(s)://host[:port]");
+    Edits edits(layout);
+    for (const auto& [keys, value] : gateway::publicAddressWrites(configJson(layout, Kind::eGateway), addresses)) {
+        edits.set(Kind::eGateway, keys, value);
     }
+    return edits.done();
+}
+
+Changed addGatewayAddress(const Layout& layout, const std::string& address, const std::string& pin)
+{
     const std::string checked = gateway::publicAddressFrom(address);
     if (!pin.empty() && !checked.starts_with("https://")) {
         throw std::invalid_argument("a certificate goes with an https address");
     }
-    Edits edits(layout);
-    edits.set(Kind::eGateway, {"publicPin"}, pin);
-    edits.set(Kind::eGateway, {"publicAddress"}, checked);
-    return edits.done();
+    std::vector<gateway::PublicAddress> addresses = gatewayAddresses(layout);
+    const auto held = std::ranges::find(addresses, checked, &gateway::PublicAddress::address);
+    if (held != addresses.end()) {
+        held->pin = pin;
+    } else {
+        addresses.push_back({checked, pin});
+    }
+    return setGatewayAddresses(layout, addresses);
 }
 
 Changed resetGatewayAdmin(const Layout& layout)
@@ -638,18 +648,22 @@ Changed setPortalAddress(const Layout& layout, const std::string& address, const
     return edits.done();
 }
 
-std::string gatewayLink(const Layout& layout)
+std::vector<gateway::PublicAddress> gatewayAddresses(const Layout& layout)
+{
+    return gateway::publicAddressesIn(configJson(layout, Kind::eGateway));
+}
+
+std::vector<std::string> gatewayLinks(const Layout& layout)
 {
     const nlohmann::json config = configJson(layout, Kind::eGateway);
-    const std::string address = config.value("publicAddress", std::string());
-    if (address.empty()) {
-        throw std::invalid_argument(
-            "the gateway has no public address yet: bazarish-setup gateway-link https://<its name>");
-    }
     const std::string fingerprint
         = server::loadOrCreateIdentity(config.at(kState).get<std::string>()).fingerprint();
-    return bazarish::gatewayLink(address + config.at("basePath").get<std::string>(), fingerprint,
-        config.value("publicPin", std::string()));
+    std::vector<std::string> links;
+    for (const gateway::PublicAddress& at : gateway::publicAddressesIn(config)) {
+        links.push_back(
+            gatewayLink(at.address + config.at("basePath").get<std::string>(), fingerprint, at.pin));
+    }
+    return links;
 }
 
 nlohmann::json status(const Layout& layout)
@@ -675,8 +689,8 @@ nlohmann::json status(const Layout& layout)
         if (kind == Kind::eAdminPanel) {
             shown[kServices] = config.value(kServices, nlohmann::json::array());
         }
-        if (kind == Kind::eGateway && !config.value("publicAddress", std::string()).empty()) {
-            shown["link"] = gatewayLink(layout);
+        if (kind == Kind::eGateway) {
+            shown["links"] = gatewayLinks(layout);
         }
         services.push_back(shown);
     }

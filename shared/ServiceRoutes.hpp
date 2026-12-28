@@ -34,6 +34,6 @@ inline constexpr char kOpsLogs[] = "/logs";
 inline constexpr char kOpsRestart[] = "/restart";
 inline constexpr char kOpsRouter[] = "/router";
 inline constexpr char kOpsSettings[] = "/settings";
-inline constexpr char kOpsFront[] = "/front";
+inline constexpr char kOpsAddresses[] = "/addresses";
 
 }  // namespace bazarish::routes

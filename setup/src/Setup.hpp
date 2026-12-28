@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include <Settings.hpp>
+
 #include <nlohmann/json.hpp>
 
 namespace bazarish::setup {
@@ -67,8 +69,11 @@ Changed join(const Layout& layout, const Peer& peer);
 // Moves the sockets other hosts dial onto this address, and the links of the services here with them.
 Changed listenOn(const Layout& layout, Kind kind, const std::string& address);
 
-Changed setGatewayAddress(const Layout& layout, const std::string& address, const std::string& pin);
-std::string gatewayLink(const Layout& layout);
+std::vector<gateway::PublicAddress> gatewayAddresses(const Layout& layout);
+Changed setGatewayAddresses(const Layout& layout, const std::vector<gateway::PublicAddress>& addresses);
+// An address in the list already gets the new pin.
+Changed addGatewayAddress(const Layout& layout, const std::string& address, const std::string& pin);
+std::vector<std::string> gatewayLinks(const Layout& layout);
 // Frees the gateway for the next account an invite brings in.
 Changed resetGatewayAdmin(const Layout& layout);
 Changed resetPanelAdmins(const Layout& layout);

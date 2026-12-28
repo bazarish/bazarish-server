@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bazarish::gateway {
@@ -36,13 +37,21 @@ shape::LogNormalMixture defaultDecoyPage();
 shape::LogNormalMixture defaultDecoyResource();
 shape::LogNormalMixture decoyMixtureFrom(const nlohmann::json& item, const std::string& name);
 
+// Where clients reach a front: "https://host[:port]", no path. The pin of its certificate, when it is known.
+struct PublicAddress {
+    std::string address;
+    std::string pin;
+
+    bool operator==(const PublicAddress&) const = default;
+};
+
+using ConfigWrite = std::pair<std::vector<std::string>, nlohmann::json>;
+
 struct Settings {
     std::string listenHost = "127.0.0.1";
     int listenPort = 0;
     std::string basePath;
-    // Where clients reach the front: "https://host[:port]", no path. Empty: not told yet.
-    std::string publicAddress;
-    std::string publicPin;
+    std::vector<PublicAddress> publicAddresses;
     std::filesystem::path stateDir;
     std::vector<std::string> reseedUrls;
     shape::LogNormalMixture decoyPage = defaultDecoyPage();
@@ -73,7 +82,10 @@ struct Settings {
 
 std::vector<DirectRoute> directRoutesFrom(const nlohmann::json& list);
 std::string publicAddressFrom(const std::string& text);
-std::string clientLink(const Settings& settings, const std::string& fingerprint);
+std::string clientLink(const Settings& settings, const PublicAddress& at, const std::string& fingerprint);
+// Release 20261225 kept one address, under "publicAddress" and "publicPin".
+std::vector<PublicAddress> publicAddressesIn(const nlohmann::json& document);
+std::vector<ConfigWrite> publicAddressWrites(const nlohmann::json& document, const std::vector<PublicAddress>& list);
 std::optional<ServerLink> serverLinkFrom(const nlohmann::json& link);
 
 }  // namespace bazarish::gateway

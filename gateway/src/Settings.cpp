@@ -30,9 +30,10 @@ constexpr const char* kNginxNotFound = "<html>\r\n"
 
 using KnownKeys = std::span<const std::string_view>;
 
-constexpr std::string_view kTopKeys[] = {"listen", "basePath", "publicAddress", "publicPin", "state", "reseed", "decoy",
+constexpr std::string_view kTopKeys[] = {"listen", "basePath", "publicAddresses", "publicAddress", "publicPin", "state", "reseed", "decoy",
     "operators", "opsListen", "opsClients", "direct", "server", "i2p", "pools", "admin", "webListen",
     "sessionTtlSeconds", "logLevel", "notFound", "serverName"};
+constexpr std::string_view kPublicAddressKeys[] = {"address", "pin"};
 constexpr std::string_view kEndpointKeys[] = {"host", "port"};
 constexpr std::string_view kI2pKeys[] = {"privacy", "logLevel"};
 constexpr std::string_view kPoolKeys[] = {"stream", "call", "watch", "torrent"};
@@ -41,6 +42,10 @@ constexpr std::string_view kMixtureKeys[] = {"maxBytes", "parts"};
 constexpr std::string_view kPartKeys[] = {"weight", "medianBytes", "sigma"};
 constexpr std::string_view kRouteKeys[] = {"dest", "host", "port", "pin"};
 constexpr std::string_view kServerKeys[] = {"host", "port", "pin"};
+
+constexpr char kPublicAddresses[] = "publicAddresses";
+constexpr char kSingleAddress[] = "publicAddress";
+constexpr char kSinglePin[] = "publicPin";
 
 constexpr const char* kSecureScheme = "https://";
 constexpr const char* kPlainScheme = "http://";
@@ -125,9 +130,6 @@ shape::LogNormalMixture decoyMixtureFrom(const nlohmann::json& item, const std::
 
 std::string publicAddressFrom(const std::string& text)
 {
-    if (text.empty()) {
-        return text;
-    }
     std::string rest;
     for (const char* const scheme : {kSecureScheme, kPlainScheme}) {
         if (text.starts_with(scheme)) {
@@ -135,18 +137,54 @@ std::string publicAddressFrom(const std::string& text)
         }
     }
     if (rest.empty() || rest.find_first_of(kNotInAuthority) != std::string::npos) {
-        throw std::invalid_argument("\"publicAddress\" is http(s)://host or http(s)://host:port, "
+        throw std::invalid_argument("a public address is http(s)://host or http(s)://host:port, "
                                     "with no path");
     }
     return text;
 }
 
-std::string clientLink(const Settings& settings, const std::string& fingerprint)
+std::string clientLink(const Settings& settings, const PublicAddress& at, const std::string& fingerprint)
 {
-    if (settings.publicAddress.empty()) {
-        return {};
+    return gatewayLink(at.address + settings.basePath, fingerprint, at.pin);
+}
+
+std::vector<PublicAddress> publicAddressesIn(const nlohmann::json& document)
+{
+    nlohmann::json listed = document.value(kPublicAddresses, nlohmann::json::array());
+    if (!document.contains(kPublicAddresses)) {
+        if (const std::string single = document.value(kSingleAddress, std::string()); !single.empty()) {
+            listed.push_back({{"address", single}, {"pin", document.value(kSinglePin, std::string())}});
+        }
     }
-    return gatewayLink(settings.publicAddress + settings.basePath, fingerprint, settings.publicPin);
+    if (!listed.is_array()) {
+        throw std::runtime_error("\"publicAddresses\" is a list");
+    }
+    std::vector<PublicAddress> addresses;
+    for (const nlohmann::json& item : listed) {
+        onlyKnownKeys(item, kPublicAddresses, kPublicAddressKeys);
+        PublicAddress at{publicAddressFrom(item.value("address", std::string())), item.value("pin", std::string())};
+        if (!at.pin.empty() && (!tls::isPin(at.pin) || !at.address.starts_with(kSecureScheme))) {
+            throw std::runtime_error("\"pin\" is the pin of the certificate an https address shows: 64 lowercase hex digits");
+        }
+        addresses.push_back(std::move(at));
+    }
+    return addresses;
+}
+
+std::vector<ConfigWrite> publicAddressWrites(
+    const nlohmann::json& document, const std::vector<PublicAddress>& list)
+{
+    nlohmann::json listed = nlohmann::json::array();
+    for (const PublicAddress& at : list) {
+        listed.push_back({{"address", at.address}, {"pin", at.pin}});
+    }
+    std::vector<ConfigWrite> writes = {{{kPublicAddresses}, listed}};
+    for (const char* const single : {kSingleAddress, kSinglePin}) {
+        if (document.contains(single)) {
+            writes.push_back({{single}, ""});
+        }
+    }
+    return writes;
 }
 
 std::vector<DirectRoute> directRoutesFrom(const nlohmann::json& list)
@@ -202,11 +240,7 @@ Settings Settings::from(const ConfigView& config)
         throw std::runtime_error(
             "\"basePath\" is mandatory: a slash and then lowercase hex digits only");
     }
-    settings.publicAddress = publicAddressFrom(config.text("publicAddress"));
-    settings.publicPin = config.text("publicPin");
-    if (!settings.publicPin.empty() && !tls::isPin(settings.publicPin)) {
-        throw std::runtime_error("\"publicPin\" is the pin of the front's certificate: 64 lowercase hex digits");
-    }
+    settings.publicAddresses = publicAddressesIn(config.document());
     settings.stateDir = std::filesystem::path(config.text("state"));
     if (settings.stateDir.empty()) {
         throw std::runtime_error("\"state\" is mandatory: the router keeps everything under it");

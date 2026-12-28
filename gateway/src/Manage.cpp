@@ -1,7 +1,6 @@
 // Bazarish project (c) 2026
 #include "Manage.hpp"
 
-#include <FrontFiles.hpp>
 #include <QrSvg.hpp>
 
 #include <BuildVersion.hpp>
@@ -229,7 +228,6 @@ void Manage::routes(http::Server& server, const Face face)
     server.get("/ui/status", [this, adminOnly](const http::Request& request) {
         return adminOnly(request, [this](const http::Request&) {
             nlohmann::json status = hooks_.status();
-            status["link"] = hooks_.clientLink();
             status["manageAddress"] = keyedManageAddress();
             return http::jsonResponse(status);
         });
@@ -245,14 +243,13 @@ void Manage::routes(http::Server& server, const Face face)
         });
     });
 
-    server.get("/ui/front", [this, adminOnly](const http::Request& request) {
-        return adminOnly(request, [this](const http::Request&) { return http::jsonResponse(server::frontState(options_.stateDir, server::kGatewayFront)); });
+    server.get("/ui/addresses", [this, adminOnly](const http::Request& request) {
+        return adminOnly(request, [this](const http::Request&) { return http::jsonResponse(hooks_.addresses()); });
     });
 
-    server.put("/ui/front", [this, adminOnly](const http::Request& request) {
+    server.put("/ui/addresses", [this, adminOnly](const http::Request& request) {
         return adminOnly(request, [this](const http::Request& call) {
-            const nlohmann::json body = bazarish::parseJson(call.body);
-            return http::jsonResponse(server::frontRequested(options_.stateDir, server::kGatewayFront, body));
+            return http::jsonResponse(hooks_.changeAddresses(bazarish::parseJson(call.body)));
         });
     });
 

@@ -26,7 +26,7 @@ ctest --test-dir build-gateway
 
 The gateway is also a package of its own, `bazarish-gateway`, as deb, rpm and apk. Its
 first install writes `/etc/bazarish/gateway.json` with a fresh path and starts
-the daemon; `bazarish-setup gateway-link https://<the front's name>` then sets the
+the daemon; `bazarish-setup gateway-link https://<the front's name>` then adds the
 public address and prints the link (the repository's README, Installing).
 
 ## Configuring
@@ -39,8 +39,7 @@ section, stops it at start with an error that names the key.
 |---|---|
 | `listen` | Host and port. The front reaches it here; clients never do |
 | `basePath` | The path the gateway answers at: a slash, then lowercase hex digits. Mandatory |
-| `publicAddress` | Where the front answers clients, `http(s)://host[:port]` with no path; the host may be an IPv4 or `[IPv6]` address. Only builds the link the admin panel shows |
-| `publicPin` | The pin of the certificate the front shows there: SHA-256 XOR SHA3-256 of its public key's DER, in hex. It goes into the link, and a client of that link refuses any other certificate. Written by `bazarish-setup`; empty for a front whose key is not known or changes |
+| `publicAddresses` | Where clients reach the gateway, a list of `{"address", "pin"}`. `address` is `http(s)://host[:port]` with no path; the host may be a domain, an IPv4 or an `[IPv6]` address. Each address makes a link of its own. `pin` is SHA-256 XOR SHA3-256 of the public key's DER of the certificate shown there, in hex: it goes into the link, and a client of that link refuses any other certificate. Written by `bazarish-setup`; empty for a front whose key is not known or changes |
 | `state` | Where the router keeps its netDb, keys and tunnels and the gateway its own identity and sealing key; a session's torrents keep nothing on disk |
 | `reseed` | su3 archives a router with no peers starts from. Empty leaves the engine its built-in hosts |
 | `decoy.page`, `decoy.resource` | The length of a decoy answer, for a page and for a resource (asked with `?fast=true`): `maxBytes` and a list of `parts`, each a log-normal of `weight`, `medianBytes` and `sigma`. Every median lies between 1 and `maxBytes`. Unset: a page of median 30 KiB and sigma 1.0, a resource of median 15 KiB and sigma 1.5, both at most 1 MiB |
@@ -119,17 +118,28 @@ administrator, the page's first sign-in also takes the token in
 `state/manage.token`, and the page answers only for the `webListen` host,
 `localhost`, `127.0.0.1` and `[::1]`.
 
-From the app the administrator sets the front: a domain or IP address, a port,
-a self-signed or Let's Encrypt certificate or plain HTTP, and what any other path
-shows (a placeholder page, another site, or 404). Plain HTTP suits private networks
-and overlays such as Yggdrasil, where nothing needs the traffic to look like a web
-site; the channel inside is protected either way. An IPv6 address makes nginx
-listen on `[::]`. The gateway writes that request to
+From the app or the page the administrator adds and removes the addresses clients reach the
+gateway at, up to 16: a domain, an address in the local network, one in an overlay such as
+Yggdrasil. Each has a port, a self-signed or Let's Encrypt certificate or plain HTTP, and what
+any other path shows (a placeholder page, another site, or 404). Plain HTTP suits private
+networks and overlays, where nothing needs the traffic to look like a web site; the channel
+inside is protected either way. An IPv6 address makes nginx listen on `[::]`. Addresses may
+share a port when all of them use TLS on it or none does. An address of a web server of your
+own is added as it is, and nginx is left alone.
+
+Each address shows whether it leads to this gateway. The gateway dials it as a client does,
+certificate pin included, with a one-time token in the request, and the address is good when
+the token comes back to the gateway and the answer is its own card. The dial starts on the
+gateway's host: it tells a wrong name, port, certificate or proxy, but not a firewall or a
+missing port forward in front of the host, and behind a router that does not return a host's
+calls to its own outer address a working address shows as silent.
+
+The gateway writes that request to
 `state/front.request`; `bazarish-gateway-front.path` runs
 `bazarish-setup front-apply` as root, which writes
 `/etc/nginx/conf.d/bazarish-gateway.conf` (`/etc/nginx/http.d` on Alpine), gets the
 certificate and turns on its renewal, checks the config, starts or reloads
-nginx, enables it at boot and sets `publicAddress` and `publicPin`. Under SELinux it lets nginx
+nginx, enables it at boot and puts the addresses into `publicAddresses`. Under SELinux it lets nginx
 reach the gateway (`httpd_can_network_connect`) and take the port. A firewall on the host is
 left to the operator: the port, and 80 for Let's Encrypt, must be open. The
 certificate keeps its key when it is renewed or made again, so the link stays good. A refused request
@@ -147,7 +157,7 @@ One Bazarish link carries where the gateway is and which key it holds:
 https://bazari.sh/#gateway?v=1&url=https://gateway.example<basePath>&fp=<fingerprint>&pin=<pin>
 ```
 
-`pin` is there when `publicPin` is set. For a front of your own, name the certificate it
+`pin` is there when the address has one. For a front of your own, name the certificate it
 shows, and keep its key at every renewal (`certbot --reuse-key`):
 
 ```
@@ -155,13 +165,12 @@ bazarish-setup gateway-link https://gateway.example /etc/letsencrypt/live/gatewa
 ```
 
 Without it the link works as well, but whoever can answer for that host name in the
-middle of the connection then learns the secret path. Setting another `publicAddress`
-in the panel or the app drops the pin.
+middle of the connection then learns the secret path. An address of your own front added in
+the panel or the app has no pin.
 
 The client takes it in its settings, or from a message: tapping the link asks
 before putting the gateway into the settings, and the client checks it before
-keeping it. With `publicAddress` set (`https://gateway.example`, no path), the
-admin panel shows this link for the gateway.
+keeping it. The app and the admin panel show a link for each address.
 
 ## Health
 

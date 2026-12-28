@@ -184,13 +184,12 @@ std::string routerPathOf(const std::string& kind)
 
 std::string frontPathOf(const std::string& kind)
 {
-    if (kind == bazarish::admin::kGatewayKind) {
-        return routes::kOpsFront;
-    }
-    if (kind == bazarish::admin::kServerServiceKind) {
-        return routes::kAccountPortalFront;
-    }
-    return {};
+    return kind == bazarish::admin::kServerServiceKind ? routes::kAccountPortalFront : std::string();
+}
+
+std::string addressesPathOf(const std::string& kind)
+{
+    return kind == bazarish::admin::kGatewayKind ? routes::kOpsAddresses : std::string();
 }
 
 std::string logsPathOf(const std::string& kind)
@@ -1013,6 +1012,14 @@ void HttpApi::registerApi(http::Server& server, const Admit& admit)
 
     server.put("/api/service-front", api([toService](const http::Request& request, http::Response& response) {
         toService(request, response, "PUT", frontPathOf);
+    }));
+
+    server.get("/api/service-addresses", api([toService](const http::Request& request, http::Response& response) {
+        toService(request, response, "GET", addressesPathOf);
+    }));
+
+    server.put("/api/service-addresses", api([toService](const http::Request& request, http::Response& response) {
+        toService(request, response, "PUT", addressesPathOf);
     }));
 
     server.get("/api/service-logs", api([this](const http::Request& request, http::Response& response) {

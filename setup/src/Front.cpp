@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdint>
@@ -110,7 +111,7 @@ constexpr int kHttpPort = 80;
 constexpr int kDefaultHttpsPort = 443;
 constexpr int kStreamSeconds = 3600;
 constexpr char kQuietLogs[] = "    access_log off;\n    error_log /var/log/nginx/error.log crit;\n";
-constexpr char kCertificateName[] = "front.crt";
+constexpr char kCertificateSuffix[] = ".crt";
 constexpr char kKeyName[] = "front.key";
 constexpr char kSystemdRunning[] = "/run/systemd/system";
 constexpr char kOpenRcRunning[] = "/run/openrc";
@@ -118,7 +119,8 @@ constexpr char kSelinuxEnforce[] = "/sys/fs/selinux/enforce";
 constexpr char kIpv6Addresses[] = "/proc/net/if_inet6";
 // Debian names it the first way, Fedora, EPEL and openSUSE the second.
 constexpr std::array<const char*, 2> kCertbotTimers = {"certbot.timer", "certbot-renew.timer"};
-constexpr std::size_t kMaxRequestBytes = 4096;
+constexpr std::size_t kEventBytes = 4096;
+constexpr std::size_t kMaxRequestBytes = 64 * 1024;
 
 std::string memoryText(BIO* const bio)
 {
@@ -405,8 +407,8 @@ private:
     const fs::path path_;
 };
 
-using SiteFn = std::function<std::string(const server::FrontSpec&, const std::optional<FrontCertificate>&)>;
-using SettleFn = std::function<void(const server::FrontSpec&, const std::optional<FrontCertificate>&)>;
+using SiteFn = std::function<std::string(const std::vector<ServedFront>&)>;
+using SettleFn = std::function<void(const std::vector<ServedFront>&)>;
 
 std::optional<std::string> renewalText(const FrontPaths& paths, const std::string& certName)
 {
@@ -420,6 +422,27 @@ bool keepsKey(const FrontPaths& paths, const std::string& certName)
     return !renewal.has_value() || renewal->find("reuse_key = True") != std::string::npos;
 }
 
+FrontCertificate letsEncryptFiles(const FrontPaths& paths, const std::string& name)
+{
+    const fs::path live = paths.letsEncryptLive / certbotName(paths, name);
+    return {live / "fullchain.pem", live / "privkey.pem"};
+}
+
+// An address that has its Let's Encrypt certificate goes on showing it: links carry the pin of its key.
+std::optional<FrontCertificate> certificateNow(const FrontPaths& paths, const server::FrontSpec& spec)
+{
+    if (spec.tls == server::FrontTls::eNone) {
+        return std::nullopt;
+    }
+    if (spec.tls == server::FrontTls::eLetsEncrypt) {
+        const FrontCertificate held = letsEncryptFiles(paths, spec.name);
+        if (fs::exists(held.certificate) && fs::exists(held.key)) {
+            return held;
+        }
+    }
+    return frontSelfSigned(paths.tlsDir, spec);
+}
+
 FrontCertificate letsEncrypt(const FrontPaths& paths, const std::string& name)
 {
     fs::create_directories(paths.acmeRoot);
@@ -431,8 +454,7 @@ FrontCertificate letsEncrypt(const FrontPaths& paths, const std::string& name)
         "Let's Encrypt gave no certificate for " + name
             + ": its DNS must point here and port 80 be open (/var/log/letsencrypt)");
     renewAtSchedule();
-    const fs::path live = paths.letsEncryptLive / certName;
-    return FrontCertificate{live / "fullchain.pem", live / "privkey.pem"};
+    return letsEncryptFiles(paths, name);
 }
 
 void applyRequest(const Layout& layout, const fs::path& state, const server::FrontFiles& files,
@@ -444,24 +466,34 @@ void applyRequest(const Layout& layout, const fs::path& state, const server::Fro
     }
     const std::optional<std::string> before = siteText(paths.site);
     try {
-        const server::FrontSpec spec = server::frontSpecFrom(parseJson(requestText(request.path())), files.role);
-        requirePort(spec, spec.port);
-        if (spec.tls == server::FrontTls::eLetsEncrypt) {
-            requirePort(spec, kHttpPort);
+        const std::vector<server::FrontSpec> specs
+            = server::frontSpecsFrom(parseJson(requestText(request.path())), files.role);
+        std::vector<ServedFront> fronts;
+        for (const server::FrontSpec& spec : specs) {
+            requirePort(spec, spec.port);
+            if (spec.tls == server::FrontTls::eLetsEncrypt) {
+                requirePort(spec, kHttpPort);
+            }
+            allowInSelinux(spec.port);
+            fronts.push_back({spec, certificateNow(paths, spec)});
         }
-        std::optional<FrontCertificate> certificate = spec.tls == server::FrontTls::eNone
-            ? std::nullopt
-            : std::optional<FrontCertificate>(frontSelfSigned(paths.tlsDir, spec));
-        allowInSelinux(spec.port);
-        installSite(paths.site, siteOf(spec, certificate));
-        if (spec.tls == server::FrontTls::eLetsEncrypt) {
-            certificate = letsEncrypt(paths, spec.name);
-            installSite(paths.site, siteOf(spec, certificate));
+        installSite(paths.site, siteOf(fronts));
+        const bool named = std::ranges::any_of(
+            specs, [](const server::FrontSpec& spec) { return spec.tls == server::FrontTls::eLetsEncrypt; });
+        if (named) {
+            for (ServedFront& front : fronts) {
+                if (front.spec.tls == server::FrontTls::eLetsEncrypt) {
+                    front.certificate = letsEncrypt(paths, front.spec.name);
+                }
+            }
+            installSite(paths.site, siteOf(fronts));
         }
-        settle(spec, certificate);
-        answer(layout, state, files.applied, server::frontSpecJson(spec).dump());
+        settle(fronts);
+        answer(layout, state, files.applied, server::frontSpecsJson(specs, files.role).dump());
         dropFile(state / files.error);
-        std::printf("the front is %s\n", server::frontAddress(spec).c_str());
+        for (const server::FrontSpec& spec : specs) {
+            std::printf("the front is %s\n", server::frontAddress(spec).c_str());
+        }
     } catch (const std::exception& error) {
         std::string reason = error.what();
         if (siteText(paths.site) != before) {
@@ -492,6 +524,27 @@ fs::path stateUnder(const Layout& layout, const std::string& state)
     return resolved;
 }
 
+// The addresses the operator set by hand stay beside those of the fronts.
+void settleGateway(const Layout& layout, const fs::path& state, const std::vector<ServedFront>& fronts)
+{
+    std::vector<std::string> ours;
+    for (const server::FrontSpec& spec : server::gatewayFronts(state).applied) {
+        ours.push_back(server::frontAddress(spec));
+    }
+    std::vector<gateway::PublicAddress> addresses;
+    for (const ServedFront& front : fronts) {
+        addresses.push_back({server::frontAddress(front.spec),
+            front.certificate.has_value() ? tls::pinOfCertificate(front.certificate->certificate) : std::string()});
+        ours.push_back(addresses.back().address);
+    }
+    for (const gateway::PublicAddress& listed : gatewayAddresses(layout)) {
+        if (std::ranges::find(ours, listed.address) == ours.end()) {
+            addresses.push_back(listed);
+        }
+    }
+    setGatewayAddresses(layout, addresses);
+}
+
 }  // namespace
 
 std::string certbotName(const FrontPaths& paths, const std::string& name)
@@ -516,7 +569,7 @@ void frontWatch(const Layout& layout, const std::function<void()>& apply)
             throw std::system_error(errno, std::generic_category(), "cannot watch " + state.string());
         }
     }
-    alignas(inotify_event) std::array<char, kMaxRequestBytes> events{};
+    alignas(inotify_event) std::array<char, kEventBytes> events{};
     while (true) {
         apply();
         if (::read(inotify.get(), events.data(), events.size()) <= 0 && errno != EINTR) {
@@ -525,18 +578,26 @@ void frontWatch(const Layout& layout, const std::function<void()>& apply)
     }
 }
 
-std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
-    const std::optional<FrontCertificate>& certificate, const FrontPaths& paths)
+std::string nginxSite(const std::vector<ServedFront>& fronts, const std::string& basePath,
+    const std::string& gateway, const FrontPaths& paths)
 {
     if (!server::isGatewayBasePath(basePath)) {
         throw std::invalid_argument("front: the gateway's base path is a slash and lowercase hex digits");
     }
-    return "map $http_upgrade $bazarish_upgrade {\n    default upgrade;\n    \"\" close;\n}\n\n"
-        + serverHead(spec, certificate, paths) + "\n    location = " + nginxWord(basePath, "the gateway's base path")
-        + " {\n        proxy_pass http://" + nginxWord(gateway, "the gateway's address")
-        + ";\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n"
-          "        proxy_set_header Connection $bazarish_upgrade;\n        proxy_read_timeout "
-        + std::to_string(kStreamSeconds) + "s;\n    }\n\n" + coverBlock(spec, paths) + "}\n";
+    // nginx shows a caller that sends no name the first site's certificate, and a client of an IP address sends none.
+    std::vector<ServedFront> ordered = fronts;
+    std::ranges::stable_partition(
+        ordered, [](const ServedFront& front) { return server::isIpLiteral(front.spec.name); });
+    std::string site = "map $http_upgrade $bazarish_upgrade {\n    default upgrade;\n    \"\" close;\n}\n";
+    for (const ServedFront& front : ordered) {
+        site += "\n" + serverHead(front.spec, front.certificate, paths) + "\n    location = "
+            + nginxWord(basePath, "the gateway's base path") + " {\n        proxy_pass http://"
+            + nginxWord(gateway, "the gateway's address")
+            + ";\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n"
+              "        proxy_set_header Connection $bazarish_upgrade;\n        proxy_read_timeout "
+            + std::to_string(kStreamSeconds) + "s;\n    }\n\n" + coverBlock(front.spec, paths) + "}\n";
+    }
+    return site;
 }
 
 std::string portalSite(const server::FrontSpec& spec, const std::string& portal,
@@ -549,7 +610,7 @@ std::string portalSite(const server::FrontSpec& spec, const std::string& portal,
 
 FrontCertificate frontSelfSigned(const fs::path& directory, const server::FrontSpec& spec)
 {
-    const FrontCertificate made{directory / kCertificateName, directory / kKeyName};
+    const FrontCertificate made{directory / (spec.name + kCertificateSuffix), directory / kKeyName};
     const PkeyPtr key(fs::exists(made.key) ? readKey(made.key) : EVP_EC_gen(kCurve));
     if (!key) {
         throw std::runtime_error("front: no P-256 key at " + made.key.string());
@@ -606,34 +667,32 @@ Changed frontApply(const Layout& layout, const fs::path& lockFile, const FrontPa
     Changed changed;
     if (installed(layout, Kind::eGateway)) {
         const nlohmann::json config = configJson(layout, Kind::eGateway);
-        applyRequest(layout, stateUnder(layout, config.at("state").get<std::string>()), server::kGatewayFront,
+        const fs::path state = stateUnder(layout, config.at("state").get<std::string>());
+        applyRequest(layout, state, server::kGatewayFront,
             gatewayPaths,
-            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
+            [&](const std::vector<ServedFront>& fronts) {
                 const std::optional<ConfigView::Endpoint> listen = ConfigView(config).endpoint("listen");
                 if (!listen.has_value()) {
                     throw std::runtime_error("the gateway's config names no \"listen\" for its front to reach");
                 }
-                return nginxSite(spec, config.at("basePath").get<std::string>(),
-                    server::hostPort(listen->host, listen->port), certificate, gatewayPaths);
+                return nginxSite(fronts, config.at("basePath").get<std::string>(),
+                    server::hostPort(listen->host, listen->port), gatewayPaths);
             },
-            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
-                setGatewayAddress(layout, server::frontAddress(spec),
-                    certificate.has_value() ? tls::pinOfCertificate(certificate->certificate) : std::string());
-            });
+            [&](const std::vector<ServedFront>& fronts) { settleGateway(layout, state, fronts); });
     }
     if (installed(layout, Kind::eServerService)) {
         const fs::path state
             = stateUnder(layout, configJson(layout, Kind::eServerService).at("state").get<std::string>());
         applyRequest(layout, state, server::kPortalFront, portalPaths,
-            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>& certificate) {
-                return portalSite(spec, portalUpstream(layout), certificate, portalPaths);
+            [&](const std::vector<ServedFront>& fronts) {
+                return portalSite(fronts.at(0).spec, portalUpstream(layout), fronts.at(0).certificate, portalPaths);
             },
-            [&](const server::FrontSpec& spec, const std::optional<FrontCertificate>&) {
+            [&](const std::vector<ServedFront>& fronts) {
                 const std::optional<std::string> previous = siteText(state / server::kPortalFront.applied);
                 const std::string before = previous.has_value()
                     ? server::frontAddress(server::frontSpecFrom(parseJson(*previous), server::FrontRole::ePortal))
                     : std::string();
-                changed.merge(setPortalAddress(layout, server::frontAddress(spec), before));
+                changed.merge(setPortalAddress(layout, server::frontAddress(fronts.at(0).spec), before));
             });
     }
     return changed;

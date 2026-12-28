@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace bazarish::setup {
 
@@ -30,10 +31,16 @@ std::string portalSite(const server::FrontSpec& spec, const std::string& portal,
     const std::optional<FrontCertificate>& certificate, const FrontPaths& paths);
 
 // The certificate is absent exactly when the front is plain HTTP.
-std::string nginxSite(const server::FrontSpec& spec, const std::string& basePath, const std::string& gateway,
-    const std::optional<FrontCertificate>& certificate, const FrontPaths& paths);
+struct ServedFront {
+    server::FrontSpec spec;
+    std::optional<FrontCertificate> certificate;
+};
+
+std::string nginxSite(const std::vector<ServedFront>& fronts, const std::string& basePath,
+    const std::string& gateway, const FrontPaths& paths);
 
 // An ECDSA P-256 certificate naming the front: browsers and the clients' TLS take no Ed25519 one.
+// One key serves every name: a client that dials an IP address sends no name to choose a key by.
 FrontCertificate frontSelfSigned(const std::filesystem::path& directory, const server::FrontSpec& spec);
 
 // The owner's own certificate for the name is left alone: its key may change at a renewal.

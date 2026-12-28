@@ -1,8 +1,6 @@
 // Bazarish project (c) 2026
 #include "Manage.hpp"
 
-#include <FrontFiles.hpp>
-
 #include "HttpTestUtil.hpp"
 #include "TestUtil.hpp"
 
@@ -107,7 +105,13 @@ try {
             return written;
         },
         [&restarts]() { restarts.fetch_add(1); },
-        []() { return std::string("https://bazari.sh/#gateway?v=1&url=https://gw.example.org/secret&fp=x"); }};
+        []() { return nlohmann::json{{"addresses", nlohmann::json::array()}}; },
+        [](const nlohmann::json& body) {
+            if (!body.contains("add")) {
+                throw std::invalid_argument("nothing to add");
+            }
+            return nlohmann::json{{"addresses", nlohmann::json::array({body.at("add")})}};
+        }};
     bazarish::gateway::Manage manage(
         bazarish::gateway::Manage::Options{config, scratch.path(), {}, {}, testutil::kLoopback, 0}, hooks,
         std::make_shared<bazarish::server::LogRing>());
@@ -155,7 +159,6 @@ try {
     CHECK(status.status == kOk);
     const nlohmann::json shown = bazarish::parseJson(status.body);
     CHECK(shown.at("sessions") == 3);
-    CHECK(shown.at("link").get<std::string>().find("gw.example.org") != std::string::npos);
     CHECK(signedCall(i2p, stranger, "GET", "/ui/status").status == kUnauthorized);
 
     const Headers once = testutil::signedHeadersTo(owner, nodeKey, "GET", "/ui/settings", {});
@@ -167,20 +170,13 @@ try {
     CHECK(pooled.status == kOk);
     CHECK(bazarish::parseJson(pooled.body).at("streamPool") == 6);
 
-    const http::ClientResponse bare = signedCall(i2p, owner, "GET", "/ui/front");
-    CHECK(bare.status == kOk);
-    CHECK(bazarish::parseJson(bare.body).at("pending").is_null());
-    const std::string unsafe
-        = R"({"name": "gw.example.org; include /etc/passwd", "port": 443, "tls": "selfsigned", "cover": "stub"})";
-    CHECK(signedCall(i2p, owner, "PUT", "/ui/front", unsafe).status == kBadRequest);
-    CHECK(!fs::exists(scratch.path() / bazarish::server::kGatewayFront.request));
-    const std::string asked = R"({"name": "gw.example.org", "port": 443, "tls": "letsencrypt", "cover": "stub"})";
-    const http::ClientResponse front = signedCall(i2p, owner, "PUT", "/ui/front", asked);
-    CHECK(front.status == kOk);
-    CHECK(bazarish::parseJson(front.body).at("pending").at("tls") == "letsencrypt");
-    CHECK(bazarish::parseJson(bazarish::readFileText(scratch.path() / bazarish::server::kGatewayFront.request))
-              .at("name")
-        == "gw.example.org");
+    CHECK(signedCall(i2p, owner, "GET", "/ui/addresses").status == kOk);
+    CHECK(signedCall(i2p, stranger, "GET", "/ui/addresses").status == kUnauthorized);
+    CHECK(signedCall(i2p, stranger, "PUT", "/ui/addresses", R"({"add": "a"})").status == kUnauthorized);
+    CHECK(signedCall(i2p, owner, "PUT", "/ui/addresses", "{}").status == kBadRequest);
+    const http::ClientResponse added = signedCall(i2p, owner, "PUT", "/ui/addresses", R"({"add": "a"})");
+    CHECK(added.status == kOk);
+    CHECK(bazarish::parseJson(added.body).at("addresses").at(0) == "a");
 
     CHECK(signedCall(i2p, owner, "POST", "/ui/restart", "{}").status == kOk);
     CHECK(restarts.load() == 1);

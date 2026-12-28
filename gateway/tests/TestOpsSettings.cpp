@@ -216,7 +216,6 @@ try {
         {"callPool", kWantedCallPool},
         {"watchPool", kWantedWatchPool},
         {"torrentPool", kWantedTorrentPool},
-        {"publicAddress", "https://gate.example"},
         {"direct",
             {{{"dest", kServerDest}, {"host", "127.0.0.1"}, {"port", listenerPort},
                 {"pin", server.pin}}}},
@@ -227,11 +226,15 @@ try {
         = askOps(settings.opsPort, pin, "PUT", "/settings", &operatorIdentity, wanted.dump());
     CHECK(changed.status == 200);
     CHECK(nlohmann::json::parse(changed.body).at("streamPool") == kWantedStreamPool);
-    CHECK(nlohmann::json::parse(changed.body).at("link")
+    CHECK(askOps(settings.opsPort, pin, "PUT", "/addresses", &stranger, R"({"check": true})").status == 403);
+    const http::ClientResponse listed = askOps(settings.opsPort, pin, "PUT", "/addresses", &operatorIdentity,
+        R"({"add": {"address": "https://gate.example"}})");
+    CHECK(listed.status == 200);
+    CHECK(nlohmann::json::parse(listed.body).at("addresses").at(0).at("link")
         == std::string("https://bazari.sh/#gateway?v=1&url=https://gate.example") + kPath
             + "&fp=" + gateway.fingerprint());
-    CHECK(askOps(settings.opsPort, pin, "PUT", "/settings", &operatorIdentity,
-              nlohmann::json{{"publicAddress", "https://gate.example/path"}}.dump())
+    CHECK(askOps(settings.opsPort, pin, "PUT", "/addresses", &operatorIdentity,
+              R"({"add": {"address": "https://gate.example/path"}})")
               .status
         == 400);
 
@@ -282,14 +285,16 @@ try {
     CHECK(page.at("instance") == logRing->instance());
     CHECK(page.at("lines").at(0).at("text") == "a gateway line");
 
-    const std::string front = R"({"name": "gw.example.org", "port": 443, "tls": "selfsigned", "cover": "stub"})";
-    CHECK(askOps(settings.opsPort, pin, "PUT", "/front", &stranger, front).status == 403);
-    CHECK(askOps(settings.opsPort, pin, "PUT", "/front", &operatorIdentity, R"({"name": "a b", "port": 443})").status
+    const auto adding = [](const std::string& front) { return R"({"add": )" + front + "}"; };
+    CHECK(askOps(settings.opsPort, pin, "PUT", "/addresses", &operatorIdentity,
+              adding(R"({"name": "a b", "port": 443})")).status
         == 400);
-    CHECK(askOps(settings.opsPort, pin, "PUT", "/front", &operatorIdentity, front).status == 200);
-    const http::ClientResponse fronted = askOps(settings.opsPort, pin, "GET", "/front", &operatorIdentity);
+    CHECK(askOps(settings.opsPort, pin, "PUT", "/addresses", &operatorIdentity,
+              adding(R"({"name": "gw.example.org", "port": 443, "tls": "selfsigned", "cover": "stub"})")).status
+        == 200);
+    const http::ClientResponse fronted = askOps(settings.opsPort, pin, "GET", "/addresses", &operatorIdentity);
     CHECK(fronted.status == 200);
-    CHECK(nlohmann::json::parse(fronted.body).at("pending").at("name") == "gw.example.org");
+    CHECK(nlohmann::json::parse(fronted.body).at("pending") == true);
 
     i2p::Router bob(borrowedFrom(port, gateway.fingerprint()));
     bob.start();

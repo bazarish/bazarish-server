@@ -76,8 +76,8 @@ void printUsage()
         "              to reach it and the key it presents.\n"
         "join          links the services on this host with the one a token names.\n"
         "listen        moves the sockets other hosts reach onto this address.\n"
-        "gateway-link  prints the link clients take for this gateway, after setting\n"
-        "              its public address when one is given. The PEM certificate the\n"
+        "gateway-link  prints the links clients take for this gateway, one for each of\n"
+        "              its public addresses, after adding the one given. The PEM certificate the\n"
         "              address shows goes into the link, and clients then take no other;\n"
         "              its key must stay the same when it is renewed.\n"
         "gateway-invite  prints a one-time link that makes the account opening it\n"
@@ -221,8 +221,8 @@ void printStatus(const nlohmann::json& services)
                     listed.at("url").get<std::string>().c_str());
             }
         }
-        if (service.contains("link")) {
-            std::printf("  %-14s %s\n", "link", service.at("link").get<std::string>().c_str());
+        for (const nlohmann::json& link : service.value("links", nlohmann::json::array())) {
+            std::printf("  %-14s %s\n", "link", link.get<std::string>().c_str());
         }
     }
 }
@@ -281,10 +281,17 @@ int dispatch(const std::vector<std::string>& args)
     }
     if (command == "gateway-link" && args.size() <= 3) {
         if (args.size() >= 2) {
-            restart(layout, setup::setGatewayAddress(layout, args.at(1),
+            restart(layout, setup::addGatewayAddress(layout, args.at(1),
                 args.size() == 3 ? bazarish::tls::pinOfCertificate(args.at(2)) : std::string()));
         }
-        std::printf("%s\n", setup::gatewayLink(layout).c_str());
+        const std::vector<std::string> links = setup::gatewayLinks(layout);
+        if (links.empty()) {
+            throw std::invalid_argument(
+                "the gateway has no public address yet: bazarish-setup gateway-link https://<its name>");
+        }
+        for (const std::string& link : links) {
+            std::printf("%s\n", link.c_str());
+        }
         return 0;
     }
     if (command == "gateway-invite" && args.size() == 1) {

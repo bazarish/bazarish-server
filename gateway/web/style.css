@@ -437,6 +437,11 @@ body.centred {
     min-width: 0;
 }
 
+.row-keys > .tag {
+    display: inline-block;
+    margin-top: 0.4rem;
+}
+
 .row-key,
 .row-dest {
     display: block;

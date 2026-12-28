@@ -26,6 +26,7 @@ find_package(Threads REQUIRED)
 find_package(OpenSSL 3.5 REQUIRED)
 
 add_library(bazarish_gateway_lib STATIC
+    src/AddressCheck.cpp
     src/Conduit.cpp
     src/DestinationPool.cpp
     src/Gateway.cpp
@@ -51,6 +52,7 @@ bazarish_server_test(TestDecoyBurst bazarish_gateway_lib)
 bazarish_server_test(TestIdleStatus bazarish_gateway_lib)
 bazarish_server_test(TestGateway bazarish_gateway_lib)
 bazarish_server_test(TestManage bazarish_gateway_lib)
+bazarish_server_test(TestAddressCheck bazarish_gateway_lib)
 bazarish_server_test(TestGatewayClient bazarish_gateway_lib)
 bazarish_server_test(TestLocalMeeting bazarish_gateway_lib)
 bazarish_server_test(TestGatewayTorrents bazarish_gateway_lib)

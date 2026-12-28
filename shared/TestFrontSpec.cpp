@@ -92,6 +92,26 @@ try {
     coveredPortal["cover"] = "stub";
     CHECK_THROWS(frontSpecFrom(coveredPortal, FrontRole::ePortal));
 
+    const auto front = [](const char* const name, const int port, const char* const tls) {
+        return nlohmann::json{{"name", name}, {"port", port}, {"tls", tls}, {"cover", "stub"}};
+    };
+    const auto together = [](const nlohmann::json& list) { return frontSpecsFrom(list, FrontRole::eGateway); };
+    const nlohmann::json several = nlohmann::json::array({front("gw.example.org", 443, "letsencrypt"),
+        front("192.168.1.5", 443, "selfsigned"), front("200:1234::5", 80, "none"), front("192.168.1.5", 80, "none")});
+    CHECK(frontSpecsJson(together(several), FrontRole::eGateway) == several);
+    CHECK(together(front("gw.example.org", 443, "selfsigned")).size() == 1);
+    CHECK(together(nlohmann::json::array()).empty());
+    CHECK_THROWS(together(nlohmann::json("gw.example.org")));
+    CHECK_THROWS(together(nlohmann::json::array({front("a.example", 443, "none"), front("b.example", 443, "selfsigned")})));
+    CHECK_THROWS(together(nlohmann::json::array({front("a.example", 443, "none"), front("a.example", 443, "none")})));
+    CHECK_THROWS(together(nlohmann::json::array({front("a.example", 443, "letsencrypt"), front("a.example", 80, "none")})));
+    CHECK_THROWS(together(nlohmann::json::array({front("a.example", 443, "letsencrypt"), front("b.example", 80, "selfsigned")})));
+    nlohmann::json many = nlohmann::json::array();
+    for (int port = 1; port <= static_cast<int>(kMaxFronts) + 1; ++port) {
+        many.push_back(front("a.example", port, "none"));
+    }
+    CHECK_THROWS(together(many));
+
     std::printf("TestFrontSpec: all checks passed\n");
     return 0;
 } catch (...) {

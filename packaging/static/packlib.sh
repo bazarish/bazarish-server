@@ -8,14 +8,14 @@ readonly kHooks=$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" && pwd)
 readonly kOpenRcTemplate=$(cd "$(dirname "${BASH_SOURCE[0]}")/../openrc" && pwd)/service.in
 readonly kLogRotation=$(cd "$(dirname "${BASH_SOURCE[0]}")/../openrc" && pwd)/logrotate.in
 
-# Sets kVersion from the nearest vX.Y.Z tag, 0.0.0 without one, and kRelease from the commits
-# since it: every format reads version-release the same way.
+# Sets kVersion from the nearest vX.Y.Z or vX.Y.Z-rc tag, 0.0.0 without one, and kRelease from the
+# commits since it.
 packVersion() {
     local described
     if described=$(git describe --tags --long --match 'v[0-9]*' 2>/dev/null); then
         local -r tag=${described%-*-g*}
-        if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "a release tag is v and three numbers, as in v1.2.3: $tag" >&2
+        if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]*)?$ ]]; then
+            echo "a release tag is v and three numbers, as in v1.2.3 or v1.2.3-rc: $tag" >&2
             exit 1
         fi
         local since=${described#"$tag"-}
@@ -28,12 +28,20 @@ packVersion() {
     readonly kVersion kRelease
 }
 
+# versionFor <format>: a candidate is older than its release only as 1.2.3~rc, for apk as 1.2.3_rc.
+versionFor() {
+    case $1 in
+        deb | rpm) echo "$(tr - '~' <<< "$kVersion")-$kRelease" ;;
+        apk) echo "$(tr - _ <<< "$kVersion")-r$kRelease" ;;
+    esac
+}
+
 # dependsOn <format> <package>: this build of another package, in the format's own spelling.
 dependsOn() {
     case $1 in
-        deb) echo "$2 (= $kVersion-$kRelease)" ;;
-        rpm) echo "$2 = $kVersion-$kRelease" ;;
-        apk) echo "$2=$kVersion-r$kRelease" ;;
+        deb) echo "$2 (= $(versionFor deb))" ;;
+        rpm) echo "$2 = $(versionFor rpm)" ;;
+        apk) echo "$2=$(versionFor apk)" ;;
     esac
 }
 
@@ -164,7 +172,7 @@ nfpmPack() {
     nfpm package -f "$config" --packager rpm --target "$out/" > /dev/null
     # apk finds a package in a repository by this name alone.
     nfpm package -f "$config" --packager apk \
-        --target "$out/$name-$kVersion-r$kRelease.apk" > /dev/null
+        --target "$out/$name-$(versionFor apk).apk" > /dev/null
 }
 
 # hookSet <dir> <sed script> <postinstall body> [<preremove body>]: the hooks of one package in

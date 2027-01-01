@@ -618,10 +618,19 @@ Changed resetPanelAdmins(const Layout& layout)
     return edits.done();
 }
 
+namespace {
+
+bool listens(const nlohmann::json& portal)
+{
+    return portal.contains(kListen) && !portal.at(kListen).is_null();
+}
+
+}  // namespace
+
 std::string portalUpstream(const Layout& layout)
 {
     const nlohmann::json portal = configJson(layout, Kind::eServerService).value("portal", nlohmann::json::object());
-    if (!portal.contains(kListen)) {
+    if (!listens(portal)) {
         return server::hostPort(kLoopback, ports::kPortalPort);
     }
     return server::hostPort(
@@ -632,7 +641,7 @@ Changed setPortalAddress(const Layout& layout, const std::string& address, const
 {
     const nlohmann::json portal = configJson(layout, Kind::eServerService).value("portal", nlohmann::json::object());
     Edits edits(layout);
-    if (!portal.contains(kListen)) {
+    if (!listens(portal)) {
         edits.set(Kind::eServerService, {"portal", kListen}, endpoint(ports::kPortalPort));
     }
     edits.set(Kind::eServerService, {"portal", "links"}, nlohmann::json::array({address}));
@@ -645,6 +654,29 @@ Changed setPortalAddress(const Layout& layout, const std::string& address, const
     }
     reseeds.push_back(reseed);
     edits.set(Kind::eServerService, {"portal", "reseeds"}, reseeds);
+    return edits.done();
+}
+
+Changed dropPortalAddress(const Layout& layout, const std::string& address)
+{
+    const nlohmann::json portal = configJson(layout, Kind::eServerService).value("portal", nlohmann::json::object());
+    Edits edits(layout);
+    bool reachable = false;
+    for (const char* const key : {"links", "address", "reseeds"}) {
+        nlohmann::json kept = nlohmann::json::array();
+        for (const nlohmann::json& listed : portal.value(key, nlohmann::json::array())) {
+            if (listed != address && listed != address + "/") {
+                kept.push_back(listed);
+            }
+        }
+        reachable = reachable || (key != std::string_view("reseeds") && !kept.empty());
+        if (portal.contains(key)) {
+            edits.set(Kind::eServerService, {"portal", key}, kept);
+        }
+    }
+    if (!reachable && listens(portal)) {
+        edits.set(Kind::eServerService, {"portal", kListen}, nullptr);
+    }
     return edits.done();
 }
 

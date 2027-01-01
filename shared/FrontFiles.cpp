@@ -46,8 +46,9 @@ nlohmann::json pendingFile(const fs::path& stateDir, const FrontFiles& files)
 
 nlohmann::json frontState(const fs::path& stateDir, const FrontFiles& files)
 {
+    const nlohmann::json applied = jsonFile(stateDir / files.applied);
     return {
-        {"applied", jsonFile(stateDir / files.applied)},
+        {"applied", applied.empty() ? nlohmann::json(nullptr) : applied},
         {"pending", pendingFile(stateDir, files)},
         {"error", textFile(stateDir / files.error).value_or(std::string())},
     };
@@ -55,6 +56,11 @@ nlohmann::json frontState(const fs::path& stateDir, const FrontFiles& files)
 
 nlohmann::json frontRequested(const fs::path& stateDir, const FrontFiles& files, const nlohmann::json& body)
 {
+    if (body.value("remove", false)) {
+        writeFileAtomic(stateDir / files.request, nlohmann::json::array().dump());
+        log::info("the front is asked to go");
+        return frontState(stateDir, files);
+    }
     const FrontSpec spec = frontSpecFrom(body, files.role);
     writeFileAtomic(stateDir / files.request, frontSpecJson(spec).dump());
     log::info("the front is asked to become {}", frontAddress(spec));

@@ -79,6 +79,8 @@ Changed resetGatewayAdmin(const Layout& layout);
 Changed resetPanelAdmins(const Layout& layout);
 std::string portalUpstream(const Layout& layout);
 Changed setPortalAddress(const Layout& layout, const std::string& address, const std::string& previous);
+// The portal stops listening once no address of its own is left.
+Changed dropPortalAddress(const Layout& layout, const std::string& address);
 
 nlohmann::json status(const Layout& layout);
 

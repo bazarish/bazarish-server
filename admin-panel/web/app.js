@@ -1410,6 +1410,19 @@
                 });
             });
             row.appendChild(change);
+            if (front.applied) {
+                var remove = element("button", "chip", t("Remove"));
+                remove.type = "button";
+                remove.addEventListener("click", function () {
+                    if (window.confirm(t("Remove the address?") + "\n\n"
+                        + t("%1: the portal and the reseed no longer open at this address", frontUrl(front.applied)))) {
+                        api("PUT", path, { remove: true }).then(draw).catch(function (error) {
+                            box.appendChild(notice(error.message, "is-error"));
+                        });
+                    }
+                });
+                row.appendChild(remove);
+            }
             if (front.error) {
                 box.appendChild(notice(front.error, "is-error"));
             }

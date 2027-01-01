@@ -192,6 +192,25 @@ void checkRequests(const fs::path& root)
         apply();
     }
     {
+        CHECK(fs::exists(portalPaths.site));
+        const nlohmann::json asked
+            = bazarish::server::frontRequested(portalState, bazarish::server::kPortalFront, {{"remove", true}});
+        CHECK(!asked.at("pending").is_null());
+        CHECK(apply().contains(bazarish::setup::Kind::eServerService));
+        CHECK(portalFront().at("applied").is_null());
+        CHECK(portalFront().at("pending").is_null());
+        CHECK(portalFront().at("error") == "");
+        CHECK(!fs::exists(portalPaths.site));
+        const nlohmann::json portal
+            = bazarish::setup::configJson(layout, bazarish::setup::Kind::eServerService).at("portal");
+        CHECK(portal.at("links").empty() && portal.at("reseeds").empty() && portal.at("listen").is_null());
+        bazarish::server::frontRequested(portalState, bazarish::server::kPortalFront,
+            nlohmann::json::parse(selfSignedRequest("again.example.org", kOtherFreePort, nullptr)));
+        apply();
+        CHECK(portalFront().at("applied").at("name") == "again.example.org");
+        CHECK(fs::exists(portalPaths.site));
+    }
+    {
         nlohmann::json config = bazarish::setup::configJson(layout, bazarish::setup::Kind::eGateway);
         config.erase("listen");
         bazarish::writeFileAtomic(

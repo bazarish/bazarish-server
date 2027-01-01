@@ -67,7 +67,9 @@ The settings of the portal and of each gateway have a Public address section: th
 domain or IP address, the port and the certificate the service's own host is asked to
 put nginx in front of it with, the same request the app makes
 (`gateway/README.md`). While the request is being applied the section says so, and a
-refusal is shown there. The panel's own settings invite another administrator with a
+refusal is shown there. Removing the portal's address takes its site out of nginx, the
+address out of the portal's links, sign-in addresses and reseeds, and, when none is left,
+stops the portal until an address is set again. The panel's own settings invite another administrator with a
 link that works once within 10 minutes.
 
 The settings page of server-core, the server service, each facade and each gateway

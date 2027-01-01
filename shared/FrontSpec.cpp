@@ -236,11 +236,14 @@ nlohmann::json frontSpecJson(const FrontSpec& spec)
 
 std::vector<FrontSpec> frontSpecsFrom(const nlohmann::json& body, const FrontRole role)
 {
-    if (role == FrontRole::ePortal || body.is_object()) {
+    if (body.is_object()) {
         return {frontSpecFrom(body, role)};
     }
     if (!body.is_array()) {
         throw std::invalid_argument("the fronts are not a list");
+    }
+    if (role == FrontRole::ePortal && !body.empty()) {
+        throw std::invalid_argument("a portal has one address");
     }
     if (body.size() > kMaxFronts) {
         throw std::invalid_argument("a gateway has at most " + std::to_string(kMaxFronts) + " addresses");
@@ -255,7 +258,7 @@ std::vector<FrontSpec> frontSpecsFrom(const nlohmann::json& body, const FrontRol
 
 nlohmann::json frontSpecsJson(const std::vector<FrontSpec>& specs, const FrontRole role)
 {
-    if (role == FrontRole::ePortal) {
+    if (role == FrontRole::ePortal && !specs.empty()) {
         return frontSpecJson(specs.at(0));
     }
     nlohmann::json out = nlohmann::json::array();

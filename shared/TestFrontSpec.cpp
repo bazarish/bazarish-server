@@ -91,6 +91,9 @@ try {
     nlohmann::json coveredPortal = portal;
     coveredPortal["cover"] = "stub";
     CHECK_THROWS(frontSpecFrom(coveredPortal, FrontRole::ePortal));
+    CHECK(frontSpecsFrom(nlohmann::json::array(), FrontRole::ePortal).empty());
+    CHECK(frontSpecsJson({}, FrontRole::ePortal) == nlohmann::json::array());
+    CHECK_THROWS(frontSpecsFrom(nlohmann::json::array({portal}), FrontRole::ePortal));
 
     const auto front = [](const char* const name, const int port, const char* const tls) {
         return nlohmann::json{{"name", name}, {"port", port}, {"tls", tls}, {"cover", "stub"}};

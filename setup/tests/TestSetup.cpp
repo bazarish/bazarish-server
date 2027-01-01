@@ -319,6 +319,20 @@ void checkPortalAddress(const fs::path& root)
     CHECK(portal.at("links") == nlohmann::json::array({"https://203.0.113.7:8443"}));
     CHECK(portal.at("reseeds") == nlohmann::json::array({"https://seed.example/", "https://203.0.113.7:8443/"}));
     CHECK(portal.at("listen").at("port") == 9000);
+
+    const auto config = [&layout]() { return bazarish::setup::configJson(layout, Kind::eServerService); };
+    bazarish::ConfigFile(bazarish::setup::configOf(layout, Kind::eServerService))
+        .set({"portal", "address"}, nlohmann::json::array({"https://203.0.113.7:8443", "https://own.example"}));
+    CHECK(!bazarish::setup::dropPortalAddress(layout, "https://203.0.113.7:8443").empty());
+    CHECK(config().at("portal").at("links").empty());
+    CHECK(config().at("portal").at("address") == nlohmann::json::array({"https://own.example"}));
+    CHECK(config().at("portal").at("reseeds") == nlohmann::json::array({"https://seed.example/"}));
+    CHECK(config().at("portal").at("listen").at("port") == 9000);
+    CHECK(!bazarish::setup::dropPortalAddress(layout, "https://own.example").empty());
+    CHECK(!bazarish::ConfigView(config()).endpoint("portal.listen").has_value());
+    CHECK(bazarish::setup::portalUpstream(layout) == "127.0.0.1:8422");
+    bazarish::setup::setPortalAddress(layout, "https://portal.example.org", "");
+    CHECK(config().at("portal").at("listen").at("port") == 8422);
 }
 
 void checkLinkedStateRefused(const fs::path& root)

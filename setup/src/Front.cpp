@@ -247,7 +247,7 @@ void putSite(const fs::path& site, const std::optional<std::string>& text)
             | fs::perms::others_read);
 }
 
-void installSite(const fs::path& site, const std::string& text)
+void installSite(const fs::path& site, const std::optional<std::string>& text)
 {
     putSite(site, text);
     loadSites();
@@ -407,7 +407,7 @@ private:
     const fs::path path_;
 };
 
-using SiteFn = std::function<std::string(const std::vector<ServedFront>&)>;
+using SiteFn = std::function<std::optional<std::string>(const std::vector<ServedFront>&)>;
 using SettleFn = std::function<void(const std::vector<ServedFront>&)>;
 
 std::optional<std::string> renewalText(const FrontPaths& paths, const std::string& certName)
@@ -684,15 +684,20 @@ Changed frontApply(const Layout& layout, const fs::path& lockFile, const FrontPa
         const fs::path state
             = stateUnder(layout, configJson(layout, Kind::eServerService).at("state").get<std::string>());
         applyRequest(layout, state, server::kPortalFront, portalPaths,
-            [&](const std::vector<ServedFront>& fronts) {
+            [&](const std::vector<ServedFront>& fronts) -> std::optional<std::string> {
+                if (fronts.empty()) {
+                    return std::nullopt;
+                }
                 return portalSite(fronts.at(0).spec, portalUpstream(layout), fronts.at(0).certificate, portalPaths);
             },
             [&](const std::vector<ServedFront>& fronts) {
                 const std::optional<std::string> previous = siteText(state / server::kPortalFront.applied);
-                const std::string before = previous.has_value()
-                    ? server::frontAddress(server::frontSpecFrom(parseJson(*previous), server::FrontRole::ePortal))
-                    : std::string();
-                changed.merge(setPortalAddress(layout, server::frontAddress(fronts.at(0).spec), before));
+                const std::vector<server::FrontSpec> served = previous.has_value()
+                    ? server::frontSpecsFrom(parseJson(*previous), server::FrontRole::ePortal)
+                    : std::vector<server::FrontSpec>();
+                const std::string before = served.empty() ? std::string() : server::frontAddress(served.at(0));
+                changed.merge(fronts.empty() ? dropPortalAddress(layout, before)
+                                             : setPortalAddress(layout, server::frontAddress(fronts.at(0).spec), before));
             });
     }
     return changed;
